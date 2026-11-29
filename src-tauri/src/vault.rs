@@ -948,7 +948,7 @@ pub fn delete_path(path: String, state: State<'_, VaultState>) -> Result<(), Str
     if root.as_deref() == Some(resolved.as_path()) {
         return Err("Refusing to delete the vault root".to_string());
     }
-    trash::delete(&resolved).map_err(|e| io_err("Could not move to trash", e))
+    crate::trashing::move_to_trash(&resolved)
 }
 
 #[tauri::command]

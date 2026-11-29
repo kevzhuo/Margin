@@ -2,6 +2,7 @@
 //! contract is documented in `src/backend/tauri.ts` on the frontend side.
 
 pub mod menu;
+mod trashing;
 pub mod vault;
 
 use std::time::Duration;

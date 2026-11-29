@@ -418,6 +418,23 @@ describe("folders, moves and deletes", () => {
     expect(s().toasts.at(-1)?.message).toBe("Deleted “Roadmap”");
   });
 
+  it("a delete that fails keeps the open note open, with its latest edits, and says why", async () => {
+    const store = await fresh();
+    const s = () => store.getState();
+    const why = "It's in iCloud Drive and not fully downloaded to this Mac";
+    backend.deletePath = async () => {
+      throw new Error(why);
+    };
+    s().updateContent(`${s().content}\nTyped just now\n`);
+    await s().deletePath(`${R}/Projects`);
+    expect(s().activePath).toBe(DESIGN);
+    expect(s().content).toContain("Typed just now");
+    expect(s().dirty).toBe(false);
+    expect(await backend.readNote(DESIGN)).toContain("Typed just now");
+    expect(s().tree.some((n) => n.path === `${R}/Projects`)).toBe(true);
+    expect(s().toasts.at(-1)).toMatchObject({ kind: "error", message: `Could not delete “Projects”. ${why}.` });
+  });
+
   it("creates a note with a given name without entering rename mode", async () => {
     const store = await fresh();
     const path = await store.getState().createNote(undefined, "Meeting notes");
@@ -724,6 +741,16 @@ describe("attachments", () => {
     expect(moved).toHaveLength(2);
     expect(await backend.listImages(R)).toEqual([]);
     expect(store.getState().toasts.at(-1)?.message).toBe("Deleted 2 images");
+  });
+
+  it("says which image couldn't be moved, and why", async () => {
+    const store = await fresh();
+    await store.getState().saveImages([png("a.png")]);
+    backend.deletePath = async () => {
+      throw new Error("Not authorized to send Apple events to Finder.");
+    };
+    expect(await store.getState().trashImages([`${R}/attachments/a.png`])).toEqual([]);
+    expect(store.getState().toasts.at(-1)?.message).toBe("Could not delete “a.png”. Not authorized to send Apple events to Finder.");
   });
 });
 

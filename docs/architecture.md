@@ -39,6 +39,7 @@ A few principles shape everything else:
 | `lib.rs` | Builds the app: the dialog, opener and window-state plugins, the macOS menu, and the list of commands the interface may call. The window starts hidden and is shown once the interface has painted its first frame (or after 4 seconds, if it never does), so it never flashes white. |
 | `vault.rs` | Every file-system operation, as Tauri commands. Its doc comment lists them. |
 | `menu.rs` | The macOS menu bar, written as data (`id`, label, shortcut). Choosing an item sends its id to the interface as a `menu://command` event. Quit is Margin's own item, so the open note is saved first. |
+| `trashing.rs` | Moving a file or folder to the system Trash, and explaining in plain words why it couldn't be. |
 
 `vault.rs` holds one `VaultState`: the open vault's root, the paths Margin wrote
 recently, and the file watcher. Its rules:
@@ -52,7 +53,10 @@ recently, and the file watcher. Its rules:
   takes on the note's permissions and creation date.
 - **Nothing is overwritten or destroyed by accident.** Creating a note, folder
   or attachment picks a free name ("Note 2.md"), renames refuse to replace an
-  existing file, and deletes go to the system Trash.
+  existing file, and deletes go to the system Trash. On macOS Finder does the
+  move, so Put Back works; when Finder refuses, as it does for iCloud Drive
+  items that aren't downloaded, macOS's own trash call is tried instead. A
+  delete that fails leaves the open note open.
 - **The watcher reports other apps' changes, not Margin's own.** It uses the
   `notify` crate, groups bursts of events over 200 ms, skips files Margin wrote
   in the last 1.5 s, and emits `vault://changed` with `{ kind, paths }`.

@@ -405,6 +405,14 @@ export const useStore = create<AppState>((set, get) => {
     get().pushToast(`${message}: ${e instanceof Error ? e.message : String(e)}`, "error");
   };
 
+  /** Report a file that couldn't be deleted, with the backend's reason as a sentence. */
+  const failDelete = (path: string, e: unknown) => {
+    const name = stripExtension(basename(path));
+    const what = get().backend?.kind === "tauri" ? `move “${name}” to the trash` : `delete “${name}”`;
+    const reason = (e instanceof Error ? e.message : String(e)).trim().replace(/([^.!?])$/, "$1.");
+    get().pushToast(`Could not ${what}. ${reason}`, "error");
+  };
+
   const scheduleTreeRefresh = () => {
     if (treeRefreshTimer) clearTimeout(treeRefreshTimer);
     treeRefreshTimer = setTimeout(() => {
@@ -978,30 +986,36 @@ export const useStore = create<AppState>((set, get) => {
     async deletePath(path) {
       const { backend, activePath } = get();
       if (!backend) return;
-      const wasActive = !!activePath && isWithin(activePath, path);
-      try {
-        if (wasActive) {
-          latestDoc = null;
-          savedDoc = null;
-          if (saveTimer) clearTimeout(saveTimer);
-          saveTimer = null;
-          set({ activePath: null, content: null, dirty: false, headings: [], wordCount: 0, selectionWords: 0 });
-        }
-        await serially(() => backend.deletePath(path));
-        forgetPaths(path);
-        await get().refreshTree();
-        const name = stripExtension(basename(path));
-        get().pushToast(backend.kind === "tauri" ? `Moved “${name}” to the trash` : `Deleted “${name}”`);
-        if (wasActive) {
-          // Land on the most recent note that still exists.
-          const exists = new Set(flattenFiles(get().tree).map((f) => f.path));
-          const next = get().recent.find((p) => exists.has(p));
-          if (next) await get().openNote(next);
-        }
-        persist();
-      } catch (e) {
-        fail("Could not delete", e);
+      // The open note, when it is what's deleted or inside it.
+      const closing = activePath && isWithin(activePath, path) ? activePath : null;
+      if (closing) {
+        // Save it first, so a delete that fails can reopen it as it was.
+        await get().flushSave();
+        // Then close it, so nothing saves it back while it's being deleted.
+        latestDoc = null;
+        savedDoc = null;
+        if (saveTimer) clearTimeout(saveTimer);
+        saveTimer = null;
+        set({ activePath: null, content: null, dirty: false, headings: [], wordCount: 0, selectionWords: 0 });
       }
+      try {
+        await serially(() => backend.deletePath(path));
+      } catch (e) {
+        failDelete(path, e);
+        if (closing) await loadNote(closing);
+        return;
+      }
+      forgetPaths(path);
+      await get().refreshTree();
+      const name = stripExtension(basename(path));
+      get().pushToast(backend.kind === "tauri" ? `Moved “${name}” to the trash` : `Deleted “${name}”`);
+      if (closing) {
+        // Land on the most recent note that still exists.
+        const exists = new Set(flattenFiles(get().tree).map((f) => f.path));
+        const next = get().recent.find((p) => exists.has(p));
+        if (next) await get().openNote(next);
+      }
+      persist();
     },
 
     async revealPath(path) {
@@ -1249,7 +1263,7 @@ export const useStore = create<AppState>((set, get) => {
           await serially(() => backend.deletePath(path));
           moved.push(path);
         } catch (e) {
-          fail(`Could not move ${basename(path)} to the trash`, e);
+          failDelete(path, e);
         }
       }
       if (moved.length) {
