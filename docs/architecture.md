@@ -38,7 +38,7 @@ A few principles shape everything else:
 | --- | --- |
 | `lib.rs` | Builds the app: the dialog, opener and window-state plugins, the macOS menu, and the list of commands the interface may call. The window starts hidden and is shown once the interface has painted its first frame (or after 4 seconds, if it never does), so it never flashes white. |
 | `vault.rs` | Every file-system operation, as Tauri commands. Its doc comment lists them. |
-| `menu.rs` | The macOS menu bar, written as data (`id`, label, shortcut). Choosing an item sends its id to the interface as a `menu://command` event. Quit is Margin's own item, so the open note is saved first. |
+| `menu.rs` | The macOS menu bar, written as data (`id`, label, shortcut). Choosing an item sends its id to the interface as a `menu://command` event. Quit is Margin's own item, so the open note is saved first: once the interface answers, Margin waits up to 30 seconds for it, and quits after 2 if it never does. |
 | `trashing.rs` | Moving a file or folder to the system Trash, and explaining in plain words why it couldn't be. |
 
 `vault.rs` holds one `VaultState`: the open vault's root, the paths Margin wrote
@@ -194,19 +194,23 @@ drop to zero when the system asks for reduced motion.
 
 Switching notes, closing the vault, closing the window and quitting all save
 first. If the first heading changed, the file is renamed to match once you
-pause, and the sidebar, history and recent notes follow the new path.
+pause, and the sidebar, history and recent notes follow the new path; those
+same moments finish a rename that was still waiting for the pause.
 
 ### Renames and moves
 
 Renaming or moving anything (in the sidebar, with F2, or by retitling a note)
 takes one turn in the file-operation queue. In that turn the file is renamed,
 every remembered path (history, recent notes, caret positions) is remapped, and
-then every note is checked for links that the move broke:
+then notes are checked for links that the move broke:
 
 - links into what moved, from any note;
 - links out of a note that now sits in another folder.
 
-`relink.ts` finds them with the editor's own Markdown parser, so links in code
+Only notes that could hold such a link are read: those that moved, the open
+note, and those whose text contains the moved name, which the backend finds in
+one pass (`notes_containing`). `relink.ts` picks the text to look for and finds
+the links with the editor's own Markdown parser, so links in code
 are never touched, and rewrites only their path, keeping the `#heading`, title
 and link text. Each link then leads where it did before, and one that was
 already broken stays broken. Notes that aren't open are rewritten on disk; the

@@ -1,6 +1,6 @@
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import type { MarkdownParser } from "@lezer/markdown";
-import { dirname, encodeLinkPath, isMarkdown, isWithin, relativePath, resolveRelative } from "../backend/types";
+import { basename, dirname, encodeLinkPath, isMarkdown, isWithin, relativePath, resolveRelative, stripExtension } from "../backend/types";
 import { mathSyntax } from "../editor/mathSyntax";
 
 /**
@@ -100,6 +100,21 @@ export function relinkEdits(text: string, oldPath: string, newPath: string, move
     },
   });
   return edits;
+}
+
+/**
+ * Text that every link into `path` contains, in some letter case: a note
+ * without any of it can't link there, so it needn't be read. A link names
+ * the moved file or folder, though maybe without a note's `.md` and with
+ * spaces or brackets escaped. Letters, digits and `-_.~` are never escaped,
+ * so the longest run of them is enough; a name without one is matched as
+ * written and in its escaped forms.
+ */
+export function linkNeedles(path: string): string[] {
+  const name = stripExtension(basename(path));
+  const plain = name.match(/[A-Za-z0-9._~-]+/g) ?? [];
+  const longest = plain.reduce((a, b) => (b.length > a.length ? b : a), "");
+  return longest ? [longest] : [...new Set([name, encodeLinkPath(name), encodeURI(name)])];
 }
 
 /** Apply edits made against `text` (in document order, not overlapping). */

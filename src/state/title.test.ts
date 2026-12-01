@@ -45,6 +45,14 @@ describe("fileNameFromTitle", () => {
   it("limits length and collapses whitespace", () => {
     expect(fileNameFromTitle("a   b\tc")).toBe("a b c");
     expect(fileNameFromTitle("x".repeat(300))).toHaveLength(120);
+    // Never half an emoji, and never more bytes than a disk allows in a name.
+    const bytes = (s: string) => new TextEncoder().encode(s).length;
+    const emoji = fileNameFromTitle(`${"x".repeat(119)}🎉 party`);
+    expect(emoji).toBe(`${"x".repeat(119)}🎉`);
+    expect(() => encodeURIComponent(emoji)).not.toThrow(); // throws on half an emoji
+    const japanese = fileNameFromTitle("会議".repeat(100));
+    expect(bytes(japanese)).toBeLessThanOrEqual(200);
+    expect(japanese).toBe("会議".repeat(33));
   });
 
   it("recognises placeholder names", () => {

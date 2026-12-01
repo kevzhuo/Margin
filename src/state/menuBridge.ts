@@ -25,16 +25,27 @@ const FORMAT: Record<string, (view: EditorView) => boolean> = {
 const EXTRA: Record<string, () => void> = {
   // The command list shows every shortcut beside its command.
   "help.shortcuts": () => useStore.getState().openPalette(">"),
-  // Save what was just typed, then quit (the app quits on its own after a moment if this fails).
   "app.quit": () =>
-    void useStore
-      .getState()
-      .flushSave()
-      .finally(async () => {
-        const { invoke } = await import("@tauri-apps/api/core");
-        await invoke("quit_app");
-      }),
+    void import("@tauri-apps/api/core")
+      .then(({ invoke }) => quitAfterSaving(invoke))
+      // A failed save has already said so.
+      .catch(() => {}),
 };
+
+/**
+ * Quit once the open note is saved, and renamed after its title if that was
+ * pending. The app quits by itself 2 seconds after Quit unless the page says
+ * it is saving; then it waits up to 30 seconds (see menu.rs), long enough for
+ * a save queued behind a rename and its link updates. A failed save still quits.
+ */
+export async function quitAfterSaving(invoke: (command: string) => Promise<unknown>): Promise<void> {
+  await invoke("quit_saving").catch(() => {});
+  try {
+    await useStore.getState().finishPending();
+  } finally {
+    await invoke("quit_app");
+  }
+}
 
 export function hasMenuHandler(id: string): boolean {
   return id in FORMAT || id in EXTRA || appCommands().some((c) => c.id === id) || ALWAYS_REGISTERED.has(id);

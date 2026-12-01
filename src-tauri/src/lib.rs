@@ -56,6 +56,7 @@ pub fn run() {
             vault::create_note,
             vault::create_folder,
             vault::search_vault,
+            vault::notes_containing,
             vault::list_images,
             vault::rename_path,
             vault::delete_path,
@@ -63,6 +64,7 @@ pub fn run() {
             vault::unwatch_vault,
             vault::save_attachment,
             vault::create_vault,
+            menu::quit_saving,
             menu::quit_app,
         ])
         .run(tauri::generate_context!())

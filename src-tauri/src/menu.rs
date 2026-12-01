@@ -3,6 +3,9 @@
 //! registry (see `src/state/menuBridge.ts`). Standard items (Cut, Copy, Paste,
 //! Undo, Hide, Quit, ...) are native, so they behave exactly like other Mac apps.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
 use tauri::menu::{AboutMetadata, Menu, MenuBuilder, MenuEvent, MenuItemBuilder, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Runtime};
 
@@ -99,7 +102,12 @@ pub const APP: &[Item] = &[("settings.open", "Settings…", Some("CmdOrCtrl+Comm
 pub const QUIT: &[Item] = &[("app.quit", "Quit Margin", Some("CmdOrCtrl+Q"))];
 
 /// If the page never answers (it crashed, or is still loading), quit anyway after this long.
-const QUIT_FALLBACK: std::time::Duration = std::time::Duration::from_secs(2);
+const QUIT_FALLBACK: Duration = Duration::from_secs(2);
+/// Once the page has said it is saving, how long it may take before Margin quits anyway.
+const QUIT_SAVING_LIMIT: Duration = Duration::from_secs(30);
+
+/// Set by `quit_saving` when the page has the Quit request and is saving.
+static QUIT_SAVING: AtomicBool = AtomicBool::new(false);
 
 pub const HELP: &[Item] = &[(
     "help.shortcuts",
@@ -208,12 +216,23 @@ pub fn forward_to_frontend<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
         let _ = app.emit(MENU_EVENT, id.to_string());
     }
     if id == QUIT[0].0 {
+        QUIT_SAVING.store(false, Ordering::SeqCst);
         let app = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(QUIT_FALLBACK);
+            if QUIT_SAVING.load(Ordering::SeqCst) {
+                std::thread::sleep(QUIT_SAVING_LIMIT - QUIT_FALLBACK);
+            }
             app.exit(0);
         });
     }
+}
+
+/// Called by the frontend as soon as it has the Quit request: it is alive and
+/// saving, so Margin waits for `quit_app` (up to `QUIT_SAVING_LIMIT`).
+#[tauri::command]
+pub fn quit_saving() {
+    QUIT_SAVING.store(true, Ordering::SeqCst);
 }
 
 /// Called by the frontend once the open note is saved.

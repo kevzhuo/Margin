@@ -130,6 +130,30 @@ test("relative links open notes in the app and jump to the heading", async ({ pa
   await expect(page.locator(".crumb.current")).toContainText("Roadmap");
 });
 
+test("absolute links into the vault open notes, and links Margin can't open say so", async ({ page }) => {
+  await page.evaluate(async () => {
+    const st = window.__margin!.store.getState();
+    // The demo backend opens a browser tab; the desktop app refuses links like these.
+    st.backend!.openExternal = async (url: string) => {
+      throw new Error(`Not allowed to open ${url}`);
+    };
+    await st.createNote(undefined, "Links");
+    const view = window.__margin!.store.getState().editor!;
+    const doc = "# Links\n\n[By path](/Demo%20Vault/Projects/Roadmap.md#next)\n\n[In Zotero](zotero://select/items/1)\n\n[Odd anchor](#100%)\n";
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc } });
+  });
+  await blurEditor(page);
+
+  await page.locator(".cm-md-link", { hasText: "Odd anchor" }).click();
+  await blurEditor(page);
+  await page.locator(".cm-md-link", { hasText: "In Zotero" }).click();
+  await expect(page.locator(".toast", { hasText: "Could not open “zotero://select/items/1”" })).toBeVisible();
+
+  await blurEditor(page);
+  await page.locator(".cm-md-link", { hasText: "By path" }).click();
+  await expect.poll(() => activePath(page)).toBe("/Demo Vault/Projects/Roadmap.md");
+});
+
 test("the window title follows the open note", async ({ page }) => {
   await expect(page).toHaveTitle("Editor design notes — Margin");
   await page.locator(".tree-row", { hasText: "Roadmap" }).click();

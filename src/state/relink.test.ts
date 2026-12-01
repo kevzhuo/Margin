@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEdits, relinkEdits, type Move } from "./relink";
+import { applyEdits, linkNeedles, relinkEdits, type Move } from "./relink";
 
 const V = "/Vault";
 /** Paths that existed before the move in these tests. */
@@ -126,6 +126,26 @@ describe("what is never changed", () => {
   it("wiki links and plain mentions", () => {
     const text = "[[Roadmap]] and Projects/Roadmap.md";
     expect(relink(text, renameRoadmap)).toBe(text);
+  });
+});
+
+describe("linkNeedles", () => {
+  it("is the longest part of the name that links never escape", () => {
+    expect(linkNeedles(`${V}/Projects/Roadmap.md`)).toEqual(["Roadmap"]);
+    expect(linkNeedles(`${V}/Projects/Road map (2026).md`)).toEqual(["Road"]);
+    expect(linkNeedles(`${V}/attachments`)).toEqual(["attachments"]);
+    expect(linkNeedles(`${V}/Papers/Smith 2024.pdf`)).toEqual(["2024.pdf"]);
+  });
+
+  it("is the name as written and escaped when every character might be escaped", () => {
+    expect(linkNeedles(`${V}/写真 メモ.md`)).toEqual(["写真 メモ", "写真%20メモ", "%E5%86%99%E7%9C%9F%20%E3%83%A1%E3%83%A2"]);
+  });
+
+  it("is found in every way a link to the note can be written", () => {
+    const [needle] = linkNeedles(`${V}/Projects/Road map (2026).md`);
+    for (const link of ["Projects/Road%20map%20%282026%29.md", "<Projects/Road map (2026).md>", "projects/road%20map%20(2026)"]) {
+      expect(link.toLowerCase()).toContain(needle.toLowerCase());
+    }
   });
 });
 

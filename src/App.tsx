@@ -260,10 +260,11 @@ export default function App() {
     );
   }, [ready]);
 
-  // Save what was just typed before the page or the window goes away. Closing
-  // the desktop window waits for the save (Quit does the same, see menuBridge).
+  // Save what was just typed, and finish a rename after a new title, before
+  // the page or the window goes away. Closing the desktop window waits for it
+  // (Quit does the same, see menuBridge).
   useEffect(() => {
-    const flush = () => void useStore.getState().flushSave();
+    const flush = () => void useStore.getState().finishPending();
     const onHide = () => document.visibilityState === "hidden" && flush();
     window.addEventListener("beforeunload", flush);
     document.addEventListener("visibilitychange", onHide);
@@ -271,7 +272,7 @@ export default function App() {
     let disposed = false;
     if (isTauri()) {
       void import("@tauri-apps/api/window")
-        .then(({ getCurrentWindow }) => getCurrentWindow().onCloseRequested(() => useStore.getState().flushSave()))
+        .then(({ getCurrentWindow }) => getCurrentWindow().onCloseRequested(() => useStore.getState().finishPending()))
         .then((stop) => (disposed ? stop() : (stopClose = stop)))
         .catch(() => {});
     }

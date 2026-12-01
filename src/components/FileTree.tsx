@@ -268,21 +268,12 @@ export function FileTree() {
     const target = targetFor(e.target);
     if (!target) {
       e.dataTransfer.dropEffect = "none";
-      if (dropTarget !== null) {
-        clearSpring();
-        setDropTarget(null);
-      }
+      highlight(null);
       return;
     }
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
-    if (target !== dropTarget) {
-      clearSpring();
-      setDropTarget(target);
-      if (target !== vaultRoot && !expandedDirs[target]) {
-        springTimer.current = setTimeout(() => toggleDir(target), SPRING_OPEN_MS);
-      }
-    }
+    highlight(target);
   };
 
   const onDrop = (e: DragEvent) => {

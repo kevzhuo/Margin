@@ -13,6 +13,7 @@ import { assetPath, type FileNode, type ImageFile, type SearchHit, type VaultBac
  *   create_note(dir: string, name: string)      -> string    (new absolute path)
  *   create_folder(dir: string, name: string)    -> string    (new absolute path)
  *   search_vault(query: string, limit: number)  -> SearchHit[]
+ *   notes_containing(needles: string[])         -> string[]  (notes whose text has any; ignores case)
  *   list_images()                               -> ImageFile[] (every image in the vault)
  *   rename_path(from: string, to: string)       -> void
  *   delete_path(path: string)                   -> void      (moves to trash)
@@ -20,6 +21,7 @@ import { assetPath, type FileNode, type ImageFile, type SearchHit, type VaultBac
  *   unwatch_vault()                             -> void
  *   save_attachment(bytes; dir, name headers)   -> string    (saved path, never overwriting)
  *   create_vault(path: string)                  -> string    (new, empty vault folder)
+ *   quit_saving()                               -> void      (Quit: the page is saving; wait for quit_app)
  *   quit_app()                                  -> void      (see menuBridge's "app.quit")
  *
  * The "vault://changed" event payload is `{ kind, paths }` (a WatchEvent).
@@ -60,6 +62,10 @@ export class TauriBackend implements VaultBackend {
 
   searchVault(_root: string, query: string, limit = 100): Promise<SearchHit[]> {
     return invoke<SearchHit[]>("search_vault", { query, limit });
+  }
+
+  notesContaining(_root: string, needles: string[]): Promise<string[]> {
+    return invoke<string[]>("notes_containing", { needles });
   }
 
   async revealPath(path: string): Promise<void> {

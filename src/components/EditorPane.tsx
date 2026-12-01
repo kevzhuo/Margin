@@ -6,7 +6,7 @@ import { countWords, extractHeadings } from "../editor/outline";
 import { scrollToPos } from "../editor/scroll";
 import { flash } from "../editor/flash";
 import { setReadingMode } from "../editor/readingMode";
-import { dirname, findMatch, flattenFiles, resolveRelative, slugify } from "../backend";
+import { findMatch, flattenFiles, linkedPath, slugify } from "../backend";
 import { useStore, type Jump } from "../state/store";
 import { formatShortcut } from "../state/appCommands";
 
@@ -47,20 +47,29 @@ function onUpdate(update: ViewUpdate) {
 }
 
 /** Follow a link clicked in the editor: in-note anchors, other notes, or the browser. */
+/** A link's `%`-escapes decoded, or the text as written when it has a stray `%`. */
+function decodeLink(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
 function openLink(href: string) {
   const s = useStore.getState();
   const raw = href.trim();
   const current = s.activePath;
   if (raw.startsWith("#")) {
-    if (current) void s.openNote(current, { jump: { heading: decodeURIComponent(raw.slice(1)) } });
+    if (current) void s.openNote(current, { jump: { heading: decodeLink(raw.slice(1)) } });
     return;
   }
-  const target = current ? resolveRelative(dirname(current), raw) : null;
+  const target = current ? linkedPath(current, raw, s.vaultRoot) : null;
   if (target === null) {
-    void s.backend?.openExternal(raw);
+    void s.openOutside(raw);
     return;
   }
-  const anchor = raw.includes("#") ? decodeURIComponent(raw.slice(raw.indexOf("#") + 1)) : "";
+  const anchor = raw.includes("#") ? decodeLink(raw.slice(raw.indexOf("#") + 1)) : "";
   const files = flattenFiles(s.tree).map((f) => f.path);
   const candidates = /\.(md|markdown)$/i.test(target) ? [target] : [target, `${target}.md`];
   const found =

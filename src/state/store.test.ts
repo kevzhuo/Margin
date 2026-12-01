@@ -163,6 +163,30 @@ describe("external changes", () => {
     expect(store.getState().contentVersion).toBe(before + 1);
   });
 
+  it("never puts a note's reloaded text into a note opened while it was read", async () => {
+    const store = await fresh();
+    const roadmapText = await backend.readNote(ROADMAP);
+    await backend.writeNote(DESIGN, "# Editor design notes\n\nChanged elsewhere\n");
+    // Reading the changed note back is slow; the user opens the roadmap meanwhile.
+    const read = backend.readNote.bind(backend);
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    backend.readNote = async (path) => {
+      const text = await read(path);
+      if (path === DESIGN) await slow;
+      return text;
+    };
+    const reload = store.getState().syncFromDisk();
+    await store.getState().openNote(ROADMAP);
+    release();
+    await reload;
+    expect(store.getState().activePath).toBe(ROADMAP);
+    expect(store.getState().content).toBe(roadmapText);
+    store.getState().updateContent(`${roadmapText}More\n`);
+    await store.getState().flushSave();
+    expect(await read(ROADMAP)).toBe(`${roadmapText}More\n`);
+  });
+
   it("keeps Margin's unsaved edits over a change made elsewhere, without asking", async () => {
     const store = await fresh();
     store.getState().updateContent("local edit");
@@ -499,6 +523,20 @@ describe("links follow renames and moves", () => {
     expect(messages).toContain("Updated links in 1 note");
   });
 
+  it("reads only the notes that mention what moved", async () => {
+    const store = await fresh();
+    const read = backend.readNote.bind(backend);
+    const reads: string[] = [];
+    backend.readNote = async (path) => {
+      reads.push(path);
+      return read(path);
+    };
+    await store.getState().renamePath(ROADMAP, "Plan");
+    expect(await read(INBOX)).toContain("[the roadmap](Projects/Plan.md#next)");
+    // The inbox links to it, and the renamed note itself was retitled; nothing else.
+    expect([...new Set(reads)].sort()).toEqual([`${R}/Projects/Plan.md`, INBOX].sort());
+  });
+
   it("writes nothing else when no link leads to what moved", async () => {
     const store = await fresh();
     backend.writes = [];
@@ -672,6 +710,18 @@ describe("title and file name sync", () => {
     const store = await fresh();
     await store.getState().renamePath(ROADMAP, "Plan");
     expect(await backend.readNote(`${R}/Projects/Plan.md`)).toMatch(/^# Plan\n/);
+  });
+
+  it("finishes a pending rename when the app quits or closes right after a new title", async () => {
+    const store = await fresh();
+    typeTitle(store, "Design notes");
+    await store.getState().finishPending();
+    expect(store.getState().activePath).toBe(`${R}/Projects/Design notes.md`);
+    expect(await backend.readNote(`${R}/Projects/Design notes.md`)).toMatch(/^# Design notes\n/);
+    // And it keeps following the title afterwards.
+    typeTitle(store, "Design notes v2");
+    await vi.advanceTimersByTimeAsync(mod.TITLE_SYNC_MS);
+    expect(store.getState().activePath).toBe(`${R}/Projects/Design notes v2.md`);
   });
 
   it("finishes a pending rename before switching notes", async () => {

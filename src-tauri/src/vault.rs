@@ -9,6 +9,7 @@
 //! create_note(dir, name)     -> string     (new absolute path)
 //! create_folder(dir, name)   -> string     (new absolute path)
 //! search_vault(query, limit) -> SearchHit[] (notes only)
+//! notes_containing(needles)  -> string[]   (notes whose text has any; ignores case)
 //! list_images()              -> ImageFile[] (every image in the vault)
 //! rename_path(from, to)      -> void
 //! delete_path(path)          -> void       (moves to the system trash)
@@ -86,6 +87,21 @@ fn heading_text(line: &str) -> Option<&str> {
     }
     let text = rest.trim().trim_end_matches('#').trim_end();
     (!text.is_empty()).then_some(text)
+}
+
+/// The fence a line starts with, if it opens or closes a code block: three or
+/// more backticks or tildes, as the character and how many.
+fn fence(line: &str) -> Option<(char, usize)> {
+    let trimmed = line.trim_start();
+    let mark = trimmed.chars().next().filter(|&c| c == '`' || c == '~')?;
+    let len = trimmed.chars().take_while(|&c| c == mark).count();
+    (len >= 3).then_some((mark, len))
+}
+
+/// Whether `closing` (on `line`) ends a block opened by `opening`: the same
+/// character, at least as many, and nothing else on the line.
+fn closes(opening: (char, usize), closing: (char, usize), line: &str) -> bool {
+    closing.0 == opening.0 && closing.1 >= opening.1 && line.trim().chars().all(|c| c == opening.0)
 }
 
 /// Longest line text returned in a search hit, in characters.
@@ -187,12 +203,7 @@ impl VaultState {
 
     /// Resolve `path` and make sure it is inside the current vault root.
     fn resolve(&self, path: &str) -> Result<PathBuf, String> {
-        let root = self
-            .root
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or_else(|| "No vault is open".to_string())?;
+        let root = self.current_root()?;
         let raw = Path::new(path);
         if has_dotdot(raw) {
             return Err("Path may not contain '..'".to_string());
@@ -202,6 +213,15 @@ impl VaultState {
             return Err(format!("Path is outside the vault: {}", path));
         }
         Ok(resolved)
+    }
+
+    /// The open vault's root.
+    fn current_root(&self) -> Result<PathBuf, String> {
+        self.root
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| "No vault is open".to_string())
     }
 
     fn note_written(&self, path: &Path) {
@@ -600,16 +620,20 @@ pub fn search_dir(root: &Path, query: &str, limit: usize) -> Result<Vec<SearchHi
         };
         let mut per_file = 0;
         let mut heading: Option<&str> = None;
-        let mut in_fence = false;
+        let mut open_fence: Option<(char, usize)> = None;
         for (i, line) in content.lines().enumerate() {
-            // A heading line belongs to its own section.
-            let trimmed = line.trim_start();
-            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-                in_fence = !in_fence;
-            } else if !in_fence {
-                if let Some(text) = heading_text(line) {
-                    heading = Some(text);
+            // A heading line belongs to its own section; `#` lines in code don't count.
+            match (open_fence, fence(line)) {
+                (None, Some(opening)) => open_fence = Some(opening),
+                (Some(opening), Some(closing)) if closes(opening, closing, line) => {
+                    open_fence = None
                 }
+                (None, None) => {
+                    if let Some(text) = heading_text(line) {
+                        heading = Some(text);
+                    }
+                }
+                _ => {}
             }
             if !line.to_lowercase().contains(&needle) {
                 continue;
@@ -630,6 +654,31 @@ pub fn search_dir(root: &Path, query: &str, limit: usize) -> Result<Vec<SearchHi
         }
     }
     Ok(hits)
+}
+
+/// Notes under `root` whose text contains any of `needles`, ignoring case. A
+/// note that can't be read is included, so the caller can report it.
+pub fn notes_containing_in(root: &Path, needles: &[String]) -> Result<Vec<String>, String> {
+    let needles: Vec<String> = needles
+        .iter()
+        .map(|n| n.to_lowercase())
+        .filter(|n| !n.is_empty())
+        .collect();
+    if needles.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut notes = Vec::new();
+    collect_notes(&list_tree_at(root)?, &mut notes);
+    Ok(notes
+        .into_iter()
+        .filter(|path| match fs::read_to_string(path) {
+            Ok(text) => {
+                let text = text.to_lowercase();
+                needles.iter().any(|n| text.contains(n.as_str()))
+            }
+            Err(_) => true,
+        })
+        .collect())
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -914,23 +963,21 @@ pub fn search_vault(
     limit: Option<usize>,
     state: State<'_, VaultState>,
 ) -> Result<Vec<SearchHit>, String> {
-    let root = state
-        .root
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or_else(|| "No vault is open".to_string())?;
+    let root = state.current_root()?;
     search_dir(&root, &query, limit.unwrap_or(100).min(1000))
 }
 
 #[tauri::command]
+pub fn notes_containing(
+    needles: Vec<String>,
+    state: State<'_, VaultState>,
+) -> Result<Vec<String>, String> {
+    notes_containing_in(&state.current_root()?, &needles)
+}
+
+#[tauri::command]
 pub fn list_images(state: State<'_, VaultState>) -> Result<Vec<ImageFile>, String> {
-    let root = state
-        .root
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or_else(|| "No vault is open".to_string())?;
+    let root = state.current_root()?;
     list_images_at(&root)
 }
 
@@ -1139,6 +1186,39 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn search_ignores_headings_in_code_whatever_fences_it_mixes() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let note = "# Guide\n\n## Setup\n\n````md\n~~~\n# Example\n```\nnot closed yet\n````\n\n## Usage\nrun it\n";
+        fs::write(root.join("n.md"), note).unwrap();
+        let section = |query: &str| search_dir(root, query, 10).unwrap()[0].heading.clone();
+        // Inside the four-backtick block: the ~~~ and ``` lines are text, not fences.
+        assert_eq!(section("not closed yet"), Some("Setup".to_string()));
+        assert_eq!(section("run it"), Some("Usage".to_string()));
+    }
+
+    #[test]
+    fn finds_the_notes_that_mention_a_name_in_any_case() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("Projects")).unwrap();
+        fs::write(root.join("Inbox.md"), "See [plan](projects/ROADMAP.md)").unwrap();
+        fs::write(root.join("Projects/Notes.md"), "Nothing here").unwrap();
+        fs::write(root.join("Projects/Roadmap.md"), "# Roadmap").unwrap();
+        fs::write(root.join("Projects/roadmap.png"), "not a note").unwrap();
+        let mut found = notes_containing_in(root, &["Roadmap".to_string()]).unwrap();
+        found.sort();
+        let expected: Vec<String> = ["Inbox.md", "Projects/Roadmap.md"]
+            .iter()
+            .map(|p| display_path(&root.join(p)))
+            .collect();
+        assert_eq!(found, expected);
+        assert!(notes_containing_in(root, &[String::new()])
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

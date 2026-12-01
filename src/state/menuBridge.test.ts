@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { __setLastKeyForTest, hasMenuHandler, isEchoOfHandledKey, runMenuCommand } from "./menuBridge";
+import { __setLastKeyForTest, hasMenuHandler, isEchoOfHandledKey, quitAfterSaving, runMenuCommand } from "./menuBridge";
 import { useStore } from "./store";
 
 const menuSource = readFileSync(resolve(process.cwd(), "src-tauri/src/menu.rs"), "utf8");
@@ -23,6 +23,24 @@ describe("menu bridge", () => {
   it("has a frontend handler for every native menu item", () => {
     const missing = menuIds.filter((id) => !hasMenuHandler(id));
     expect(missing).toEqual([]);
+  });
+
+  it("quits only after the open note's pending work is done, and says it is saving first", async () => {
+    const steps: string[] = [];
+    vi.spyOn(useStore.getState(), "finishPending").mockImplementation(async () => {
+      steps.push("finish");
+    });
+    await quitAfterSaving(async (command) => {
+      steps.push(command);
+    });
+    expect(steps).toEqual(["quit_saving", "finish", "quit_app"]);
+  });
+
+  it("still quits when saving fails", async () => {
+    vi.spyOn(useStore.getState(), "finishPending").mockRejectedValue(new Error("disk full"));
+    const commands: string[] = [];
+    await expect(quitAfterSaving(async (command) => void commands.push(command))).rejects.toThrow("disk full");
+    expect(commands).toEqual(["quit_saving", "quit_app"]);
   });
 
   it("runs app commands from menu ids", () => {

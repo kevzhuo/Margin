@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assetPath, encodeLinkPath, findMatch, isWithin, relativePath, resolveRelative, slugify } from "./types";
+import { assetPath, encodeLinkPath, findMatch, isWithin, linkedPath, relativePath, resolveRelative, slugify } from "./types";
 
 describe("resolveRelative", () => {
   it("resolves sibling, child and parent paths", () => {
@@ -58,6 +58,23 @@ describe("helpers", () => {
     expect(isWithin("/a/b", "/a/b")).toBe(true);
     expect(isWithin("/a/bc.md", "/a/b")).toBe(false);
     expect(isWithin("C:\\a\\b\\c.md", "C:\\a\\b")).toBe(true);
+  });
+});
+
+describe("linkedPath", () => {
+  const note = "/Vault/Projects/Plan.md";
+  it("resolves relative links against the note's folder", () => {
+    expect(linkedPath(note, "../Inbox.md#today", "/Vault")).toBe("/Vault/Inbox.md");
+  });
+  it("accepts absolute paths inside the vault, and only those", () => {
+    expect(linkedPath(note, "/Vault/Reading%20list.md#books", "/Vault")).toBe("/Vault/Reading list.md");
+    expect(linkedPath(note, "/Users/me/Elsewhere/a.md", "/Vault")).toBeNull();
+    expect(linkedPath(note, "C:\\Vault\\a.md", "C:\\Vault")).toBe("C:\\Vault\\a.md");
+  });
+  it("leaves web and app links to the system", () => {
+    expect(linkedPath(note, "https://example.com", "/Vault")).toBeNull();
+    expect(linkedPath(note, "zotero://select/items/1", "/Vault")).toBeNull();
+    expect(linkedPath(note, "#heading", "/Vault")).toBeNull();
   });
 });
 

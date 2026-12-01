@@ -87,6 +87,9 @@ export interface VaultBackend {
   /** Case-insensitive full-text search over every note in the vault. */
   searchVault(root: string, query: string, limit?: number): Promise<SearchHit[]>;
 
+  /** Paths of the notes whose text contains any of `needles`, ignoring case. Notes that can't be read are included. */
+  notesContaining(root: string, needles: string[]): Promise<string[]>;
+
   /** Show a file or folder in the system file manager. Desktop only. */
   revealPath?(path: string): Promise<void>;
 
@@ -132,6 +135,30 @@ export function basename(path: string): string {
 
 export function stripExtension(name: string): string {
   return name.replace(/\.(md|markdown)$/i, "");
+}
+
+/** Longest file name Margin makes, in characters. */
+export const NAME_MAX_CHARS = 120;
+/**
+ * Longest file name Margin makes, in UTF-8 bytes. Disks allow 255; this
+ * leaves room for " 2.md" and the like. Letters like 写 take three bytes.
+ */
+export const NAME_MAX_BYTES = 200;
+
+/** `text` cut to at most `chars` characters and `bytes` UTF-8 bytes, never inside a character. */
+export function truncateName(text: string, chars = NAME_MAX_CHARS, bytes = NAME_MAX_BYTES): string {
+  let out = "";
+  let count = 0;
+  let size = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0)!;
+    const width = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+    if (count === chars || size + width > bytes) break;
+    out += ch;
+    count++;
+    size += width;
+  }
+  return out;
 }
 
 export function joinPath(dir: string, name: string): string {
@@ -238,6 +265,18 @@ export function assetPath(notePath: string, src: string): string | null {
     }
   }
   return resolveRelative(dirname(notePath), link);
+}
+
+/**
+ * The file in the vault a link in a note leads to: a relative link resolves
+ * against the note's folder, and an absolute path counts when it is inside
+ * the vault. Null for anything else (web and app links, other folders).
+ */
+export function linkedPath(notePath: string, href: string, root: string | null): string | null {
+  const relative = resolveRelative(dirname(notePath), href);
+  if (relative !== null) return relative;
+  const absolute = assetPath(notePath, href.split(/[?#]/)[0]);
+  return absolute && root && isWithin(absolute, root) ? absolute : null;
 }
 
 /** GitHub-style heading slug, used for `[text](#heading)` links. */

@@ -26,6 +26,10 @@ describe("attachment names", () => {
     const long = sanitizeFileName(`${"x".repeat(300)}.jpeg`);
     expect(long).toHaveLength(120);
     expect(long.endsWith(".jpeg")).toBe(true);
+    const photo = sanitizeFileName(`${"写真".repeat(100)}.png`);
+    expect(new TextEncoder().encode(photo).length).toBeLessThanOrEqual(200);
+    expect(photo.endsWith("写.png") || photo.endsWith("真.png")).toBe(true);
+    expect(() => encodeURIComponent(sanitizeFileName(`${"y".repeat(115)}🙂🙂🙂.png`))).not.toThrow();
   });
 });
 

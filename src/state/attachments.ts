@@ -4,7 +4,7 @@
  * relative path, so Typora, Obsidian, VS Code and GitHub all show them too.
  */
 
-import { encodeLinkPath } from "../backend/types";
+import { NAME_MAX_BYTES, NAME_MAX_CHARS, encodeLinkPath, truncateName } from "../backend/types";
 
 export const ATTACHMENTS_DIR = "attachments";
 
@@ -32,21 +32,20 @@ export function isImageFile(file: { name: string; type: string }): boolean {
 
 /**
  * Make a name safe to save on any platform: no folder separators or
- * characters Windows rejects, no leading dot (hidden), at most 120 characters
- * with the extension kept.
+ * characters Windows rejects, no leading dot (hidden), and short enough for
+ * any disk (see truncateName) with the extension kept.
  */
 export function sanitizeFileName(name: string): string {
-  let clean = name
+  const clean = name
     .replace(/\s+/g, " ")
     .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-")
     .trim()
     .replace(/^[.\s-]+/, "");
-  if (clean.length > 120) {
-    const dot = clean.lastIndexOf(".");
-    const ext = dot > 0 && clean.length - dot <= 6 ? clean.slice(dot) : "";
-    clean = clean.slice(0, 120 - ext.length).trimEnd() + ext;
-  }
-  return clean;
+  const dot = clean.lastIndexOf(".");
+  const ext = dot > 0 && clean.length - dot <= 6 ? clean.slice(dot) : "";
+  const stem = clean.slice(0, clean.length - ext.length);
+  const cut = truncateName(stem, NAME_MAX_CHARS - ext.length, NAME_MAX_BYTES - ext.length);
+  return cut === stem ? clean : cut.trimEnd() + ext;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");

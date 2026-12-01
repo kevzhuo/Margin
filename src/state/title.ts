@@ -1,3 +1,5 @@
+import { truncateName } from "../backend/types";
+
 /**
  * A note's title is its first line when that line is a level-one heading
  * (`# Title`), after any YAML front matter. Notes without one have no title,
@@ -37,11 +39,9 @@ export function titleFromDoc(doc: string): string | null {
   return titleLine(doc)?.text ?? null;
 }
 
-const MAX_NAME = 120;
-
 /** Turn a heading into a file name: markdown removed, unsafe characters replaced. */
 export function fileNameFromTitle(title: string): string {
-  let name = title
+  const name = title
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1") // images
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1") // links
     .replace(/\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_m, target: string, alias?: string) => alias ?? target) // wiki links
@@ -51,11 +51,10 @@ export function fileNameFromTitle(title: string): string {
     // Characters macOS, Windows or Linux don't allow (or treat specially) in names.
     .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-")
     .trim()
-    // No hidden files, and Windows drops trailing dots and spaces.
-    .replace(/^[.\s-]+/, "")
-    .replace(/[.\s-]+$/, "");
-  if (name.length > MAX_NAME) name = name.slice(0, MAX_NAME).trim();
-  return name;
+    // No hidden files.
+    .replace(/^[.\s-]+/, "");
+  // Short enough for any disk, and Windows drops trailing dots and spaces.
+  return truncateName(name).replace(/[.\s-]+$/, "");
 }
 
 /** The new document with its title replaced, or null if it has no title line. */

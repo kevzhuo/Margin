@@ -338,7 +338,7 @@ async function linkLayer(doc: PDFDocumentProxy, page: PDFPageProxy, viewport: Pa
       a.title = url;
       a.addEventListener("click", (e) => {
         e.preventDefault();
-        void useStore.getState().backend?.openExternal(url);
+        void useStore.getState().openOutside(url);
       });
     } else {
       a.href = "#";

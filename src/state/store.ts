@@ -23,7 +23,7 @@ import { fileNameFromTitle, isPlaceholderName, replaceTitle, titleFromDoc } from
 import { ATTACHMENTS_DIR, MAX_ATTACHMENT_BYTES, attachmentName, imageMarkdown, isImageFile } from "./attachments";
 import { SORT_LABELS, touchFile, type SortBy } from "./treeSort";
 import { imageUsage, type ImageUse } from "./attachmentUsage";
-import { applyEdits, relinkEdits } from "./relink";
+import { applyEdits, linkNeedles, relinkEdits } from "./relink";
 
 const SORT_KEYS = Object.keys(SORT_LABELS) as SortBy[];
 
@@ -278,6 +278,8 @@ export interface AppState {
   goForward(): Promise<void>;
   updateContent(doc: string): void;
   flushSave(): Promise<void>;
+  /** Finish the open note's pending work: a rename after its title, then its save. Run before closing, quitting or leaving the note. */
+  finishPending(): Promise<void>;
   /**
    * Create a note in `dir`, or by default in the open note's folder (the
    * vault's top level if none is open). With a name, the note is created under
@@ -299,6 +301,8 @@ export interface AppState {
   deletePath(path: string): Promise<void>;
   revealPath(path: string): Promise<void>;
   copyPath(path: string): Promise<void>;
+  /** Open a link in the browser, or the app that handles it, saying so when it can't be opened. */
+  openOutside(url: string): Promise<void>;
   /**
    * The open note changed on disk. Margin's version always wins: its own saves
    * coming back are ignored, unsaved edits are kept and saved over the file,
@@ -452,15 +456,20 @@ export const useStore = create<AppState>((set, get) => {
   /**
    * `from` was renamed or moved to `to`: rewrite relative links in every note
    * so each leads where it did before (see relink.ts). Runs inside the move's
-   * turn in the file-operation queue, so nothing else writes notes meanwhile.
+   * turn in the file-operation queue, so nothing else writes notes meanwhile;
+   * only notes that mention what moved are read, which keeps that turn short.
    * The open note changes in the editor, keeping its caret and unsaved edits,
    * and outside its undo history (undoing it would only break the links
    * again). Never throws: notes that can't be updated are reported.
    */
   const relinkAfterMove = async (backend: VaultBackend, root: string, from: string, to: string) => {
     let nodes: FileNode[];
+    let mentioning: Set<string>;
     try {
       nodes = allNodes(await backend.listTree(root));
+      // Only notes that name what moved can link into it, and the backend finds
+      // those in one pass, so the rest of the vault isn't read.
+      mentioning = new Set(await backend.notesContaining(root, linkNeedles(from)));
     } catch (e) {
       fail("Could not update links", e);
       return;
@@ -490,9 +499,12 @@ export const useStore = create<AppState>((set, get) => {
       await backend.writeNote(path, applyEdits(text, changes));
       updated++;
     };
+    // Notes that moved are checked for their own links, and the open note as
+    // it is in the editor, which may not be saved yet.
+    const needsCheck = (path: string) => mentioning.has(path) || isWithin(path, to) || path === get().activePath;
     await Promise.all(
       nodes
-        .filter((n) => n.kind === "file" && isMarkdown(n.name))
+        .filter((n) => n.kind === "file" && isMarkdown(n.name) && needsCheck(n.path))
         .map((n) => relinkNote(n.path).catch(() => void failed.push(n.path))),
     );
     if (failed.length) {
@@ -533,9 +545,7 @@ export const useStore = create<AppState>((set, get) => {
   const loadNote = async (path: string) => {
     const backend = get().backend;
     if (!backend) return false;
-    // Finish a pending title rename for the note we're leaving.
-    if (titleTimer) await get().syncTitle();
-    await get().flushSave();
+    await get().finishPending();
     try {
       // A PDF has no text to edit or save: the viewer loads the file itself.
       const content = isPdf(path) ? null : await backend.readNote(path);
@@ -679,7 +689,7 @@ export const useStore = create<AppState>((set, get) => {
       let chosen = root ?? null;
       if (!chosen) chosen = await backend.pickVault();
       if (!chosen) return;
-      await get().flushSave();
+      await get().finishPending();
       unwatch?.();
       unwatch = null;
       const tree = await backend.listTree(chosen);
@@ -737,8 +747,7 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     async closeVault() {
-      if (titleTimer) await get().syncTitle();
-      await get().flushSave();
+      await get().finishPending();
       latestDoc = savedDoc = null;
       unwatch?.();
       unwatch = null;
@@ -830,6 +839,11 @@ export const useStore = create<AppState>((set, get) => {
           fail(`Could not save ${stripExtension(basename(activePath))}`, e);
         }
       });
+    },
+
+    async finishPending() {
+      if (titleTimer) await get().syncTitle();
+      await get().flushSave();
     },
 
     async createNote(dir, name) {
@@ -1028,6 +1042,18 @@ export const useStore = create<AppState>((set, get) => {
       }
     },
 
+    async openOutside(url) {
+      const { backend } = get();
+      if (!backend) return;
+      try {
+        await backend.openExternal(url);
+      } catch {
+        const chars = [...url];
+        const shown = chars.length > 80 ? `${chars.slice(0, 79).join("")}…` : url;
+        get().pushToast(`Could not open “${shown}”. Margin opens web pages, email addresses and notes in this vault.`, "error");
+      }
+    },
+
     async copyPath(path) {
       try {
         await navigator.clipboard.writeText(path);
@@ -1052,6 +1078,9 @@ export const useStore = create<AppState>((set, get) => {
         // Gone (moved or deleted elsewhere): the tree refresh shows that.
         return;
       }
+      // Another note was opened (or this one renamed) while reading: this text
+      // is not the open note's, and must never replace it.
+      if (get().activePath !== activePath) return;
       // Margin's own save, reported back by the watcher (often after more typing).
       if (content === savedDoc || content === latestDoc) return;
       // Another program changed it. Unsaved edits win and go over the file.

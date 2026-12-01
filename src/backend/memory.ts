@@ -398,13 +398,15 @@ export class MemoryBackend implements VaultBackend {
     for (const path of paths) {
       let perFile = 0;
       let heading: string | null = null;
-      let inFence = false;
+      let fence: string | null = null;
       const lines = this.files[path].split("\n");
       for (let i = 0; i < lines.length && perFile < 5; i++) {
         const line = lines[i];
-        // A heading line belongs to its own section.
-        if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
-        else if (!inFence) heading = headingText(line) ?? heading;
+        // A heading line belongs to its own section; `#` lines in code don't count.
+        const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1] ?? null;
+        if (fence === null && mark) fence = mark;
+        else if (fence !== null && mark && mark[0] === fence[0] && mark.length >= fence.length && line.trim() === mark) fence = null;
+        else if (fence === null) heading = headingText(line) ?? heading;
         const matched = line.toLowerCase().includes(q);
         if (!matched) continue;
         hits.push({ path, line: i + 1, text: line.trim().slice(0, SEARCH_LINE_MAX), heading });
@@ -413,6 +415,17 @@ export class MemoryBackend implements VaultBackend {
       }
     }
     return hits;
+  }
+
+  async notesContaining(root: string, needles: string[]): Promise<string[]> {
+    const prefix = root.endsWith("/") ? root : root + "/";
+    const wanted = needles.map((n) => n.toLowerCase()).filter(Boolean);
+    if (!wanted.length) return [];
+    return Object.keys(this.files).filter((path) => {
+      if (!path.startsWith(prefix) || !isMarkdown(path)) return false;
+      const text = this.files[path].toLowerCase();
+      return wanted.some((n) => text.includes(n));
+    });
   }
 
   async watch(_root: string, onEvent: (event: WatchEvent) => void): Promise<() => void> {
