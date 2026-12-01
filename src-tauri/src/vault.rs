@@ -1211,10 +1211,14 @@ mod tests {
         fs::write(root.join("Projects/roadmap.png"), "not a note").unwrap();
         let mut found = notes_containing_in(root, &["Roadmap".to_string()]).unwrap();
         found.sort();
-        let expected: Vec<String> = ["Inbox.md", "Projects/Roadmap.md"]
-            .iter()
-            .map(|p| display_path(&root.join(p)))
-            .collect();
+        // Joined part by part, so the separators are the platform's own.
+        let expected: Vec<String> = [
+            root.join("Inbox.md"),
+            root.join("Projects").join("Roadmap.md"),
+        ]
+        .iter()
+        .map(|p| display_path(p))
+        .collect();
         assert_eq!(found, expected);
         assert!(notes_containing_in(root, &[String::new()])
             .unwrap()
