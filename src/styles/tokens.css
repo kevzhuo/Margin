@@ -56,6 +56,15 @@
   --scrollbar-hover: rgba(55, 53, 47, 0.4);
   --backdrop: rgba(15, 15, 15, 0.22);
 
+  /* Callout accents (Notion's palette), tinted for the box behind them. */
+  --callout-blue: #2f7fd1;
+  --callout-cyan: #138a9e;
+  --callout-green: #2f8a4f;
+  --callout-orange: #c76a12;
+  --callout-red: #c4483d;
+  --callout-purple: #8a4fc4;
+  --callout-gray: #7d7a72;
+  --callout-tint: 8%;
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
@@ -91,6 +100,14 @@
   --scrollbar-hover: rgba(255, 255, 255, 0.32);
   --backdrop: rgba(0, 0, 0, 0.45);
   --danger: #ff6b6b;
+  --callout-blue: #5fa3e6;
+  --callout-cyan: #4fb8c9;
+  --callout-green: #5cb87a;
+  --callout-orange: #e39a4f;
+  --callout-red: #e9776c;
+  --callout-purple: #b48ae6;
+  --callout-gray: #a3a19b;
+  --callout-tint: 13%;
   --danger-bg: #c93b34;
 
   --code-keyword: #c678dd;

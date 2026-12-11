@@ -2,6 +2,7 @@ import { WidgetType, type EditorView } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { renderInline } from "./inlineMarkdown";
 import { tableMenuHandler } from "./tableEdit";
+import { splitTarget, wikiLinkConfig } from "./wikiLinks";
 
 /** Replaces a bullet list marker (`-`, `*`, `+`). Same fixed width as the active-state mark. */
 export class BulletWidget extends WidgetType {
@@ -184,6 +185,8 @@ export interface TableCell {
 /** What a table is nested in, so it keeps its quote bar and list indent. */
 export interface TableNest {
   quote: boolean;
+  /** Classes that put the table in a callout's box, or "". */
+  frame?: string;
   list: { depth: number; kind: "ul" | "ol" | "task" } | null;
 }
 
@@ -206,14 +209,20 @@ export class TableWidget extends WidgetType {
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
     wrap.className = "cm-md-table";
-    if (this.nest.quote) wrap.classList.add("in-quote");
+    if (this.nest.frame) wrap.className += ` ${this.nest.frame}`;
+    else if (this.nest.quote) wrap.classList.add("in-quote");
     if (this.nest.list) {
       wrap.classList.add("in-list", `cm-md-li-${this.nest.list.kind}`);
       wrap.style.setProperty("--li-depth", String(this.nest.list.depth));
     }
     const table = document.createElement("table");
+    const wiki = view.state.facet(wikiLinkConfig);
     const place = (cell: HTMLElement, data: TableCell, row: number, col: number) => {
       cell.append(renderInline(data.text));
+      for (const link of cell.querySelectorAll<HTMLElement>("[data-wikilink]")) {
+        const { note } = splitTarget(link.dataset.wikilink ?? "");
+        if (note && wiki.exists && !wiki.exists(note)) link.classList.add("cm-md-wikilink-missing");
+      }
       if (data.align) cell.style.textAlign = data.align;
       // Right-click for the row and column menu (the app's, if it has one).
       cell.addEventListener("contextmenu", (e) => {
@@ -226,6 +235,12 @@ export class TableWidget extends WidgetType {
         // A right-click opens the table menu instead (see contextmenu below).
         if (e.button !== 0) return;
         e.preventDefault();
+        // A wiki link in a cell opens its note, as it does in the text.
+        const link = (e.target as Element).closest?.<HTMLElement>("[data-wikilink]");
+        if (link && wiki.open) {
+          wiki.open(link.dataset.wikilink ?? "");
+          return;
+        }
         const start = view.posAtDOM(wrap);
         const pos = Math.min(start + data.offset + data.text.length, view.state.doc.length);
         view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });

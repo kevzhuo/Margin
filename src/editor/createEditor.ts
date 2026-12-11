@@ -3,6 +3,7 @@ import { EditorView, drawSelection, dropCursor, keymap, placeholder, rectangular
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage, markdownKeymap } from "@codemirror/lang-markdown";
 import { mathSyntax } from "./mathSyntax";
+import { wikiLinkConfig, wikiLinkSyntax, wikiTargetAt } from "./wikiLinks";
 import { languages } from "@codemirror/language-data";
 import { indentUnit } from "@codemirror/language";
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
@@ -26,6 +27,10 @@ export interface EditorCallbacks {
   onDocChanged?: (doc: string, update: ViewUpdate) => void;
   onUpdate?: (update: ViewUpdate) => void;
   onOpenLink?: (href: string) => void;
+  /** Follow a wiki link: its target as written, `Note#Heading`. */
+  onOpenWikiLink?: (target: string) => void;
+  /** Whether a wiki link's note part names a file in the vault; read whenever links are drawn. */
+  wikiLinkExists?: (note: string) => boolean;
   /** Mod-[ / Mod-]: history navigation. Return false to let the key through. */
   onNavigate?: (direction: -1 | 1) => boolean;
   /** Read on every update; true keeps the caret centered. */
@@ -57,7 +62,7 @@ function editorExtensions(opts: Omit<CreateEditorOptions, "parent" | "doc">): Ex
     EditorView.lineWrapping,
     indentUnit.of("  "),
     findAndReplace,
-    markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false, extensions: [mathSyntax] }),
+    markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false, extensions: [mathSyntax, wikiLinkSyntax] }),
     // Auto-close brackets only. Quotes and backticks would fight with prose
     // apostrophes and with typing ``` for a code fence.
     markdownLanguage.data.of({ closeBrackets: { brackets: ["(", "[", "{"] } }),
@@ -68,6 +73,7 @@ function editorExtensions(opts: Omit<CreateEditorOptions, "parent" | "doc">): Ex
     typewriter(opts.typewriter ?? (() => false)),
     codeHighlighting,
     livePreview(opts.preview ?? {}),
+    wikiLinkConfig.of({ exists: opts.wikiLinkExists, open: opts.onOpenWikiLink }),
     jumpFlash,
     marginFit,
     scrollerClicks,
@@ -88,7 +94,8 @@ function editorExtensions(opts: Omit<CreateEditorOptions, "parent" | "doc">): Ex
     EditorView.domEventHandlers({
       mousedown(event, view) {
         const href = linkHrefAt(event.target);
-        if (!href) return false;
+        const wiki = href ? null : wikiTargetAt(event.target);
+        if (!href && wiki === null) return false;
         const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
         if (pos == null) return false;
         // Links render only while the caret is outside them, so a plain click
@@ -102,7 +109,8 @@ function editorExtensions(opts: Omit<CreateEditorOptions, "parent" | "doc">): Ex
         });
         if (touching && view.hasFocus) return false;
         event.preventDefault();
-        opts.onOpenLink?.(href);
+        if (href) opts.onOpenLink?.(href);
+        else opts.onOpenWikiLink?.(wiki!);
         return true;
       },
     }),

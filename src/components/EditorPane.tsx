@@ -1,12 +1,14 @@
 import { useEffect, useRef } from "react";
 import { EditorSelection } from "@codemirror/state";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
+import { syntaxTree } from "@codemirror/language";
 import { createEditor, createEditorState, type CreateEditorOptions } from "../editor/createEditor";
 import { countWords, extractHeadings } from "../editor/outline";
 import { scrollToPos } from "../editor/scroll";
 import { flash } from "../editor/flash";
 import { setReadingMode } from "../editor/readingMode";
-import { findMatch, flattenFiles, linkedPath, slugify } from "../backend";
+import { findMatch, flattenFiles, linkedPath, slugify, type FileNode } from "../backend";
+import { resolveWikiLink, splitTarget } from "../editor/wikiLinks";
 import { useStore, type Jump } from "../state/store";
 import { formatShortcut } from "../state/appCommands";
 
@@ -38,7 +40,9 @@ function scheduleDerived(view: EditorView) {
 
 function onUpdate(update: ViewUpdate) {
   const s = useStore.getState();
-  if (update.docChanged) scheduleDerived(update.view);
+  // Also when the parser gets further: a note too long to parse at once
+  // fills in its later headings as parsing catches up.
+  if (update.docChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) scheduleDerived(update.view);
   if (update.selectionSet || update.docChanged) {
     const sel = update.state.selection.main;
     s.setCaret(sel.head);
@@ -80,6 +84,37 @@ function openLink(href: string) {
   } else {
     s.pushToast(`No note found at “${raw}”`, "error");
   }
+}
+
+/** Every file in the vault, as one array per tree so wiki-link lookups can reuse their index. */
+let filesOf: { tree: FileNode[]; paths: string[] } | null = null;
+function vaultFiles(): string[] {
+  const { tree } = useStore.getState();
+  if (filesOf?.tree !== tree) filesOf = { tree, paths: flattenFiles(tree).map((f) => f.path) };
+  return filesOf.paths;
+}
+
+function wikiLinkExists(note: string): boolean {
+  return resolveWikiLink(note, vaultFiles(), useStore.getState().activePath) !== null;
+}
+
+/** Follow a wiki link: open the note it names, or offer to create it. */
+async function openWikiLink(target: string) {
+  const s = useStore.getState();
+  const { note, heading } = splitTarget(target);
+  const jump = heading ? { jump: { heading } } : undefined;
+  if (!note) {
+    if (s.activePath && heading) void s.openNote(s.activePath, jump);
+    return;
+  }
+  const found = resolveWikiLink(note, vaultFiles(), s.activePath);
+  if (found) {
+    void s.openNote(found, jump);
+    return;
+  }
+  const name = note.split(/[\\/]/).pop()!.trim();
+  const ok = await s.askConfirm({ title: `Create “${name}”?`, message: "No note has this name yet. Margin can make one beside this note.", confirmLabel: "Create note" });
+  if (ok) await useStore.getState().createNote(undefined, name);
 }
 
 function applyJump(view: EditorView, jump: Jump, smooth: boolean, highlight = true) {
@@ -136,6 +171,8 @@ export function EditorPane() {
     },
     onUpdate,
     onOpenLink: openLink,
+    onOpenWikiLink: (target) => void openWikiLink(target),
+    wikiLinkExists,
     onImages: (files) => useStore.getState().saveImages(files),
     onNavigate: (direction) => {
       const s = useStore.getState();

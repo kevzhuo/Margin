@@ -41,17 +41,20 @@ export class MathWidget extends WidgetType {
     readonly tex: string,
     readonly display: boolean,
     readonly mode: MathMode,
+    /** Extra classes for a block drawn inside something with its own look, such as a callout. */
+    readonly frame = "",
   ) {
     super();
   }
 
   eq(other: MathWidget) {
-    return other.tex === this.tex && other.display === this.display && other.mode === this.mode;
+    return other.tex === this.tex && other.display === this.display && other.mode === this.mode && other.frame === this.frame;
   }
 
   toDOM(view: EditorView) {
     const el: HTMLElement = document.createElement(this.mode === "inline" ? "span" : "div");
     el.className = `cm-md-math cm-md-math-${this.mode}`;
+    if (this.frame) el.className += ` ${this.frame}`;
     if (!this.tex) {
       el.classList.add("cm-md-math-empty");
       if (this.mode !== "preview") el.textContent = "Empty math";

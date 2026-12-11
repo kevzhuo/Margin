@@ -1,5 +1,5 @@
 import type { EditorState, Text } from "@codemirror/state";
-import { syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { titleLine } from "../state/title";
 import { frontMatterRange } from "./livePreview";
 
@@ -11,6 +11,9 @@ export interface Heading {
   title?: boolean;
 }
 
+/** How long the outline may spend finishing the parse of a long note, in ms. */
+const PARSE_BUDGET_MS = 300;
+
 /** Blocks that can contain headings. Everything else is skipped without visiting its inline nodes. */
 const HEADING_CONTAINERS = new Set(["Document", "Blockquote", "BulletList", "OrderedList", "ListItem"]);
 
@@ -19,7 +22,10 @@ export function extractHeadings(state: EditorState): Heading[] {
   const doc = state.doc;
   // The Markdown parser doesn't know front matter: its closing `---` reads as a heading underline.
   const frontMatterEnd = frontMatterRange(doc)?.to ?? -1;
-  syntaxTree(state).iterate({
+  // The editor parses a note lazily, about as far as is on screen. The outline
+  // needs all of it, or a long note's later headings go missing.
+  const tree = ensureSyntaxTree(state, doc.length, PARSE_BUDGET_MS) ?? syntaxTree(state);
+  tree.iterate({
     enter(n) {
       const m = /^(ATX|Setext)Heading(\d)$/.exec(n.name);
       if (!m) return HEADING_CONTAINERS.has(n.name) ? undefined : false;

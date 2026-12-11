@@ -2,6 +2,7 @@ import { markdownLanguage } from "@codemirror/lang-markdown";
 import type { MarkdownParser } from "@lezer/markdown";
 import { basename, dirname, encodeLinkPath, isMarkdown, isWithin, relativePath, resolveRelative, stripExtension } from "../backend/types";
 import { mathSyntax } from "../editor/mathSyntax";
+import { resolveWikiLink, splitTarget, wikiLinkSyntax, wikiTargetFor } from "../editor/wikiLinks";
 
 /**
  * Keeping links working when files move.
@@ -14,8 +15,13 @@ import { mathSyntax } from "../editor/mathSyntax";
  * leads where it did before.
  *
  * Only the path part of a link changes; its `#heading`, `?query`, title and
- * text stay as written. Web links, in-note anchors, absolute paths, links in
- * code and wiki links (`[[Name]]`) are left alone.
+ * text stay as written. Web links, in-note anchors, absolute paths and links
+ * in code are left alone.
+ *
+ * Wiki links (`[[Name]]`) name a note, not a path, so moving a note to another
+ * folder leaves them working. Renaming one changes the name they use, and a
+ * link written as a path (`[[Folder/Name]]`) follows its folder too. A link
+ * keeps its form: a name stays a name unless another note now has it too.
  */
 
 /** A file or folder that was renamed or moved: where it was, and where it is now. */
@@ -32,7 +38,31 @@ export interface TextEdit {
 }
 
 /** The editor's own parser, so links are found exactly where the editor shows them. */
-const parser = (markdownLanguage.parser as MarkdownParser).configure(mathSyntax);
+const parser = (markdownLanguage.parser as MarkdownParser).configure([mathSyntax, wikiLinkSyntax]);
+
+/** The vault's files before and after a move, which wiki links are looked up in. */
+export interface WikiFiles {
+  root: string;
+  before: readonly string[];
+  after: readonly string[];
+}
+
+/** The new note part of a wiki link, or null to leave it. */
+function relinkWikiTarget(note: string, oldPath: string, newPath: string, move: Move, existed: (path: string) => boolean, files: WikiFiles): string | null {
+  const before = resolveWikiLink(note, files.before, oldPath);
+  if (before === null) return null;
+  const after = movedPath(before, move, existed);
+  // The note didn't move, or it did and the link still finds it.
+  if (after === null || resolveWikiLink(note, files.after, newPath) === after) return null;
+  const withExtension = /\.(md|markdown)$/i.test(note);
+  const short = wikiTargetFor(after, files.after, newPath, files.root, withExtension);
+  // A link written as a path stays one.
+  if (note.includes("/") && !short.includes("/")) {
+    const full = wikiTargetFor(after, [], newPath, files.root, withExtension);
+    if (resolveWikiLink(full, files.after, newPath) === after) return full;
+  }
+  return short;
+}
 
 /** Nodes whose `URL` child is a destination: `[text](url)`, `![alt](url)` and `[id]: url`. */
 const LINKING = new Set(["Link", "Image", "LinkReference"]);
@@ -85,14 +115,27 @@ function relinkDestination(written: string, oldDir: string, newDir: string, move
  * `existed` tells whether a path (a note, PDF or folder) existed before the
  * move. Edits are in document order and don't overlap.
  */
-export function relinkEdits(text: string, oldPath: string, newPath: string, move: Move, existed: (path: string) => boolean): TextEdit[] {
+export function relinkEdits(text: string, oldPath: string, newPath: string, move: Move, existed: (path: string) => boolean, wiki?: WikiFiles): TextEdit[] {
   // Most notes have no links at all; skip parsing them.
-  if (!text.includes("](") && !text.includes("]:")) return [];
+  if (!text.includes("](") && !text.includes("]:") && !(wiki && text.includes("[["))) return [];
   const oldDir = dirname(oldPath);
   const newDir = dirname(newPath);
   const edits: TextEdit[] = [];
   parser.parse(text).iterate({
     enter(node) {
+      if (node.name === "WikiLink") {
+        const target = node.node.getChild("WikiLinkTarget");
+        if (!wiki || !target) return false;
+        const written = text.slice(target.from, target.to);
+        const { note } = splitTarget(written);
+        const insert = note ? relinkWikiTarget(note, oldPath, newPath, move, existed, wiki) : null;
+        if (insert !== null && insert !== note) {
+          // Only the note part changes; the spaces around it and any `#heading` stay.
+          const from = target.from + written.indexOf(note);
+          edits.push({ from, to: from + note.length, insert });
+        }
+        return false;
+      }
       if (node.name !== "URL" || !LINKING.has(node.node.parent?.name ?? "")) return;
       const written = text.slice(node.from, node.to);
       const insert = relinkDestination(written, oldDir, newDir, move, existed);

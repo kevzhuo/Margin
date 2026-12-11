@@ -479,10 +479,12 @@ export const useStore = create<AppState>((set, get) => {
     const existedBefore = new Set(nodes.map((n) => before(n.path)));
     const existed = (path: string) => existedBefore.has(path);
     const move = { from, to };
+    const files = nodes.filter((n) => n.kind === "file").map((n) => n.path);
+    const wiki = { root, before: files.map(before), after: files };
     let updated = 0;
     const failed: string[] = [];
     const relinkNote = async (path: string) => {
-      const edits = (text: string) => relinkEdits(text, before(path), path, move, existed);
+      const edits = (text: string) => relinkEdits(text, before(path), path, move, existed, wiki);
       const { activePath, editor } = get();
       if (path === activePath && (editor || latestDoc !== null)) {
         const text = editor ? editor.state.doc.toString() : latestDoc!;

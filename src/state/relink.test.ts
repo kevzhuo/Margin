@@ -159,3 +159,49 @@ describe("applyEdits", () => {
     ).toBe("aBcd");
   });
 });
+
+describe("wiki links", () => {
+  const files = [`${V}/Inbox.md`, `${V}/Projects/Roadmap.md`, `${V}/Projects/Notes.md`, `${V}/Archive/2025/Notes.md`];
+  /** The vault after `move`, as the store builds it. */
+  const wikiFiles = (move: Move) => {
+    const after = files.map((p) => (p === move.from || p.startsWith(`${move.from}/`) ? move.to + p.slice(move.from.length) : p));
+    return { root: V, before: files, after };
+  };
+  const relinkWiki = (text: string, move: Move, oldPath = `${V}/Inbox.md`, newPath = oldPath) =>
+    applyEdits(text, relinkEdits(text, oldPath, newPath, move, existed, wikiFiles(move)));
+
+  it("follow a renamed note, keeping label and heading", () => {
+    expect(relinkWiki("[[Roadmap]], [[roadmap|the plan]] and [[Roadmap#Next]]", renameRoadmap)).toBe("[[Plan]], [[Plan|the plan]] and [[Plan#Next]]");
+  });
+
+  it("keep their extension when written with one, and escaped pipes in tables", () => {
+    expect(relinkWiki("| [[Roadmap.md\\|plan]] |", renameRoadmap)).toBe("| [[Plan.md\\|plan]] |");
+  });
+
+  it("stay as they are when a note only changes folder", () => {
+    const text = "[[Roadmap]] and [[Inbox]]";
+    expect(relinkWiki(text, { from: `${V}/Projects`, to: `${V}/Work` })).toBe(text);
+    expect(relinkWiki(text, { from: `${V}/Projects/Roadmap.md`, to: `${V}/Archive/Roadmap.md` })).toBe(text);
+  });
+
+  it("follow a folder when written as a path", () => {
+    expect(relinkWiki("[[Projects/Notes]]", { from: `${V}/Projects`, to: `${V}/Work` })).toBe("[[Work/Notes]]");
+  });
+
+  it("use a path when the new name is shared", () => {
+    const move = { from: `${V}/Projects/Roadmap.md`, to: `${V}/Projects/Notes 2.md` };
+    // Renamed to a name nobody else has: the plain name is enough.
+    expect(relinkWiki("[[Roadmap]]", move)).toBe("[[Notes 2]]");
+    const clash = { from: `${V}/Archive/2025/Notes.md`, to: `${V}/Archive/2025/Roadmap.md` };
+    expect(relinkWiki("[[Archive/2025/Notes]]", clash)).toBe("[[Archive/2025/Roadmap]]");
+  });
+
+  it("leave links to other notes, missing notes and code alone", () => {
+    const text = "[[Notes]] [[Nowhere]] `[[Roadmap]]`";
+    expect(relinkWiki(text, renameRoadmap)).toBe(text);
+  });
+
+  it("are left alone without the vault's files", () => {
+    expect(relink("[[Roadmap]]", renameRoadmap)).toBe("[[Roadmap]]");
+  });
+});

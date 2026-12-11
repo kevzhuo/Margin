@@ -32,6 +32,8 @@ import {
 } from "./widgets";
 import { MathWidget } from "./mathRender";
 import { mathTex } from "./mathSyntax";
+import { wikiLinkConfig, wikiLinkParts } from "./wikiLinks";
+import { CalloutFoldWidget, CalloutHeadWidget, calloutAt, calloutFolded, calloutLabel, calloutToggles, toggleCallout } from "./callouts";
 
 export interface LivePreviewOptions {
   /** Turn an image `src` from the document into a loadable URL. */
@@ -131,16 +133,33 @@ function listDepth(item: SyntaxNode): number {
  * Where a table sits: inside a quote (it keeps the quote's bar) and inside a
  * list item (it lines up with the item's text).
  */
-function tableNest(node: SyntaxNode): TableNest {
+function tableNest(node: SyntaxNode, doc: Text): TableNest {
   let quote = false;
   let item: SyntaxNode | null = null;
   for (let p = node.parent; p; p = p.parent) {
     if (p.name === "Blockquote") quote = true;
     if (p.name === "ListItem") item ??= p;
   }
-  if (!item) return { quote, list: null };
+  const frame = quote ? calloutFrame(node, doc) : "";
+  const inCallout = frame ? { frame } : {};
+  if (!item) return { quote, ...inCallout, list: null };
   const kind = item.getChild("Task") ? "task" : item.parent?.name === "OrderedList" ? "ol" : "ul";
-  return { quote, list: { depth: listDepth(item), kind } };
+  return { quote, ...inCallout, list: { depth: listDepth(item), kind } };
+}
+
+/**
+ * Classes for a block widget (a table or a formula) inside a callout, so it
+ * sits in the callout's box like the lines around it. "" anywhere else.
+ */
+function calloutFrame(node: SyntaxNode, doc: Text): string {
+  for (let p = node.parent; p; p = p.parent) {
+    if (p.name !== "Blockquote") continue;
+    const callout = calloutAt(p, doc);
+    if (!callout) continue;
+    const last = doc.lineAt(node.to).to >= callout.to;
+    return `cm-md-in-callout cm-md-callout-${callout.color}${last ? " cm-md-callout-last" : ""}`;
+  }
+  return "";
 }
 
 function childText(node: SyntaxNode, name: string, doc: Text): string | null {
@@ -246,6 +265,14 @@ export function buildDecorations(state: EditorState, focused = state.field(focus
     }
   }
 
+  const wikiExists = state.facet(wikiLinkConfig).exists;
+
+  /**
+   * Syntax drawn as a whole by its parent, so its nodes are skipped: the
+   * `> [!type]` that opens a callout (otherwise `[!type]` reads as a link).
+   */
+  const ownedRanges: { from: number; to: number }[] = [];
+
   /** Blocks whose blank lines keep full height (code, tables, raw HTML, front matter). */
   const keepBlankLines: { from: number; to: number }[] = [];
 
@@ -285,6 +312,7 @@ export function buildDecorations(state: EditorState, focused = state.field(focus
     to: rangeTo,
     enter: (n: SyntaxNodeRef): boolean | void => {
       if (n.name !== "Document" && n.from < skipUntil) return false;
+      if (ownedRanges.length && ownedRanges.some((r) => n.from >= r.from && n.to <= r.to)) return false;
 
       switch (n.name) {
         case "ATXHeading1":
@@ -366,6 +394,32 @@ export function buildDecorations(state: EditorState, focused = state.field(focus
             if (close) out.push(hide.range(close.from, n.to));
           }
           return;
+        }
+        case "WikiLink": {
+          const node = n.node;
+          const parts = wikiLinkParts(node, (a, b) => doc.sliceString(a, b));
+          const missing = !!wikiExists && !!parts.note && !wikiExists(parts.note);
+          out.push(
+            Decoration.mark({
+              class: missing ? "cm-md-link cm-md-wikilink cm-md-wikilink-missing" : "cm-md-link cm-md-wikilink",
+              attributes: { "data-wikilink": parts.target, title: missing ? `${parts.note} — no note with this name yet` : parts.target },
+            }).range(n.from, n.to),
+          );
+          const marks = node.getChildren("WikiLinkMark");
+          const target = node.getChild("WikiLinkTarget");
+          const label = node.getChild("WikiLinkLabel");
+          if (touches(n.from, n.to)) {
+            for (const m of marks) out.push(linkDim.range(m.from, m.to));
+            if (label && target) out.push(urlDim.range(target.from, target.to));
+          } else {
+            const open = marks[0];
+            const close = marks[marks.length - 1];
+            if (open) out.push(hide.range(open.from, open.to));
+            // `[[Note|text]]` shows only "text".
+            if (label && target) out.push(hide.range(target.from, label.from));
+            if (close && close !== open) out.push(hide.range(close.from, close.to));
+          }
+          return false;
         }
         case "Autolink": {
           const node = n.node;
@@ -470,7 +524,33 @@ export function buildDecorations(state: EditorState, focused = state.field(focus
         }
 
         case "Blockquote": {
-          for (const from of lineRange(n.from, n.to)) out.push(lineDeco("cm-md-quote").range(from));
+          const callout = calloutAt(n.node, doc);
+          if (!callout) {
+            for (const from of lineRange(n.from, n.to)) out.push(lineDeco("cm-md-quote").range(from));
+            return;
+          }
+          // A callout: a tinted box whose first line is its title.
+          const open = touches(callout.from, callout.to);
+          const folded = calloutFolded(state, callout) && !open;
+          const lines = folded ? [callout.lineFrom] : lineRange(callout.from, callout.to);
+          for (let i = 0; i < lines.length; i++) {
+            let cls = `cm-md-quote cm-md-callout cm-md-callout-${callout.color}`;
+            if (i === 0) cls += " cm-md-callout-title cm-md-callout-first";
+            if (i === lines.length - 1) cls += " cm-md-callout-last";
+            if (folded) cls += " cm-md-callout-folded";
+            out.push(lineDeco(cls).range(lines[i]));
+          }
+          ownedRanges.push({ from: callout.markFrom, to: callout.headTo });
+          const titleLine = doc.lineAt(callout.lineFrom);
+          if (lineActive(callout.markFrom)) {
+            out.push(marginMark.range(callout.markFrom, callout.headFrom));
+            out.push(dim.range(callout.headFrom, callout.headTo));
+          } else {
+            out.push(Decoration.replace({ widget: new CalloutHeadWidget(callout, folded) }).range(callout.markFrom, callout.headTo));
+            if (callout.fold) {
+              out.push(Decoration.widget({ widget: new CalloutFoldWidget(folded, callout.title || calloutLabel(callout.type)), side: 1 }).range(titleLine.to));
+            }
+          }
           return;
         }
         case "QuoteMark": {
@@ -627,17 +707,26 @@ export function buildBlockDecorations(state: EditorState, focused = state.field(
   const out: Range<Decoration>[] = [];
   syntaxTree(state).iterate({
     enter(n) {
+      if (n.name === "Blockquote") {
+        // A folded callout keeps its title line and hides the rest.
+        const callout = calloutAt(n.node, doc);
+        if (!callout || !calloutFolded(state, callout) || ranges.some((r) => r.from <= callout.to && r.to >= callout.from)) return;
+        const title = doc.lineAt(callout.lineFrom);
+        if (title.to < callout.to) out.push(Decoration.replace({ block: true }).range(title.to + 1, callout.to));
+        return false;
+      }
       if (n.name === "Table" || n.name === "BlockMath") {
         const active = ranges.some((r) => r.from <= n.to && r.to >= n.from);
         const first = doc.lineAt(n.from);
         const last = doc.lineAt(n.to);
         if (n.name === "Table") {
-          if (!active) out.push(Decoration.replace({ widget: new TableWidget(parseTable(n.node, doc), tableNest(n.node)), block: true }).range(first.from, last.to));
+          if (!active) out.push(Decoration.replace({ widget: new TableWidget(parseTable(n.node, doc), tableNest(n.node, doc)), block: true }).range(first.from, last.to));
         } else {
           const tex = mathTex(n.node, doc);
           const closed = n.node.getChildren("MathMark").length >= 2;
-          if (active) out.push(Decoration.widget({ widget: new MathWidget(tex, true, "preview"), block: true, side: 1 }).range(last.to));
-          else if (closed) out.push(Decoration.replace({ widget: new MathWidget(tex, true, "block"), block: true }).range(first.from, last.to));
+          const frame = calloutFrame(n.node, doc);
+          if (active) out.push(Decoration.widget({ widget: new MathWidget(tex, true, "preview", frame), block: true, side: 1 }).range(last.to));
+          else if (closed) out.push(Decoration.replace({ widget: new MathWidget(tex, true, "block", frame), block: true }).range(first.from, last.to));
         }
         return false;
       }
@@ -671,7 +760,7 @@ export function buildBlockDecorations(state: EditorState, focused = state.field(
 
 const needsRebuild = (u: { docChanged: boolean; startState: EditorState; state: EditorState; transactions: readonly Transaction[] }) =>
   u.docChanged ||
-  u.transactions.some((tr) => !!tr.selection || tr.reconfigured || tr.effects.some((e) => e.is(setFocused))) ||
+  u.transactions.some((tr) => !!tr.selection || tr.reconfigured || tr.effects.some((e) => e.is(setFocused) || e.is(toggleCallout))) ||
   treeChanged(u.startState, u.state);
 
 const blockField = StateField.define<DecorationSet>({
@@ -722,5 +811,5 @@ export function linkHrefAt(target: EventTarget | null): string | null {
 }
 
 export function livePreview(options: LivePreviewOptions = {}): Extension {
-  return [livePreviewConfig.of(options), focusedField, focusTracker, focusReconciler, blockField, livePreviewPlugin];
+  return [livePreviewConfig.of(options), focusedField, focusTracker, focusReconciler, calloutToggles, blockField, livePreviewPlugin];
 }

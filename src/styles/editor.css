@@ -464,6 +464,111 @@ html.focus-mode .editor-host .cm-editor.cm-focused .cm-line.cm-md-table-raw {
   --quote-pad: 16px;
 }
 
+/* ---------- Callouts ---------- */
+/* A tinted box drawn line by line: each line paints its strip of the box, the
+   first and last round its corners. Tables and formulas inside it carry the
+   same classes (cm-md-in-callout). */
+.cm-md-callout-blue { --callout: var(--callout-blue); }
+.cm-md-callout-cyan { --callout: var(--callout-cyan); }
+.cm-md-callout-green { --callout: var(--callout-green); }
+.cm-md-callout-orange { --callout: var(--callout-orange); }
+.cm-md-callout-red { --callout: var(--callout-red); }
+.cm-md-callout-purple { --callout: var(--callout-purple); }
+.cm-md-callout-gray { --callout: var(--callout-gray); }
+
+.editor-host .cm-editor .cm-line.cm-md-callout,
+.cm-md-in-callout {
+  --quote-pad: 16px;
+  border-left: none;
+  padding-left: 16px;
+  padding-right: 16px;
+  background: color-mix(in srgb, var(--callout) var(--callout-tint), transparent);
+}
+.editor-host .cm-editor .cm-line.cm-md-callout-first {
+  padding-top: 9px;
+  border-top-left-radius: var(--radius-md);
+  border-top-right-radius: var(--radius-md);
+}
+.editor-host .cm-editor .cm-line.cm-md-callout-last,
+.cm-md-in-callout.cm-md-callout-last {
+  padding-bottom: 9px;
+  border-bottom-left-radius: var(--radius-md);
+  border-bottom-right-radius: var(--radius-md);
+  margin-bottom: 4px;
+}
+.editor-host .cm-editor .cm-line.cm-md-callout-title {
+  color: var(--callout);
+  font-weight: 600;
+}
+/* Quote markers revealed at the caret sit in the box's padding, not the margin. */
+.editor-host .cm-editor .cm-line.cm-md-callout .cm-md-margin-mark {
+  color: color-mix(in srgb, var(--callout) 70%, transparent);
+}
+/* The table and math rules further down set their own padding; keep the box's. */
+.cm-md-table.cm-md-in-callout,
+.cm-md-math.cm-md-in-callout {
+  margin: 0;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+.cm-md-math-preview.cm-md-in-callout {
+  border-radius: 0;
+}
+
+.cm-md-callout-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 8px;
+  vertical-align: -0.18em;
+  color: var(--callout);
+}
+.cm-md-callout-head.cm-md-callout-toggle {
+  cursor: pointer;
+}
+.cm-md-callout-icon {
+  width: 1.05em;
+  height: 1.05em;
+  flex: none;
+}
+.cm-md-callout-label {
+  font-weight: 600;
+}
+.cm-md-callout-fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.4em;
+  height: 1.4em;
+  margin-left: 6px;
+  vertical-align: -0.3em;
+  border-radius: var(--radius-sm);
+  color: var(--callout);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.cm-md-callout-fold:hover {
+  background: color-mix(in srgb, var(--callout) 16%, transparent);
+}
+.cm-md-callout-chevron {
+  width: 1em;
+  height: 1em;
+  transition: transform var(--dur) var(--ease-out);
+}
+.cm-md-callout-fold.is-folded .cm-md-callout-chevron {
+  transform: rotate(-90deg);
+}
+
+/* ---------- Wiki links ---------- */
+/* A link to a note that doesn't exist yet: dimmed, with a dashed underline. */
+.cm-md-link.cm-md-wikilink-missing {
+  color: var(--text-3);
+  text-decoration-style: dashed;
+}
+.cm-md-link.cm-md-wikilink-missing:hover {
+  color: var(--text-2);
+}
+
 /* ---------- List layout ---------- */
 /* Hanging indent: pad by nesting depth plus the marker box, then pull the
    first line back by the marker box. Wrapped lines line up with the text. */

@@ -3,6 +3,7 @@ import type { SyntaxNode } from "@lezer/common";
 import type { MarkdownParser } from "@lezer/markdown";
 import { renderMath } from "./mathRender";
 import { mathSyntax } from "./mathSyntax";
+import { wikiLinkParts, wikiLinkSyntax } from "./wikiLinks";
 
 /**
  * A short stretch of Markdown (a table cell, a line from a search result)
@@ -10,7 +11,7 @@ import { mathSyntax } from "./mathSyntax";
  * understands exactly the same syntax.
  */
 
-const parser = (markdownLanguage.parser as MarkdownParser).configure(mathSyntax);
+const parser = (markdownLanguage.parser as MarkdownParser).configure([mathSyntax, wikiLinkSyntax]);
 
 /** Syntax that is never shown: delimiters and block markers. */
 const HIDDEN = new Set([
@@ -25,9 +26,10 @@ const HIDDEN = new Set([
   "TaskMarker",
   "LinkTitle",
   "LinkLabel",
+  "WikiLinkMark",
 ]);
 
-type Style = "em" | "strong" | "del" | "link" | "image";
+type Style = "em" | "strong" | "del" | "link" | "image" | "wiki";
 
 interface Output {
   text(s: string): void;
@@ -86,6 +88,14 @@ function visit(src: string, node: SyntaxNode, out: Output) {
       out.close();
       return;
     }
+    case "WikiLink": {
+      // Only what the link shows: its label, or the note it names.
+      const parts = wikiLinkParts(node, (a, b) => src.slice(a, b));
+      out.open("wiki", parts.target);
+      out.text(parts.text);
+      out.close();
+      return;
+    }
     case "Autolink":
     case "URL": {
       const url = name === "URL" ? node : node.getChild("URL");
@@ -104,7 +114,7 @@ function parse(src: string): SyntaxNode {
   return parser.parse(src).topNode;
 }
 
-const TAGS: Record<Exclude<Style, "link" | "image">, string> = { em: "em", strong: "strong", del: "del" };
+const TAGS: Record<Exclude<Style, "link" | "image" | "wiki">, string> = { em: "em", strong: "strong", del: "del" };
 
 /** Render inline Markdown as DOM: formatting, code, links (as text), math. Never interprets HTML. */
 export function renderInline(src: string): DocumentFragment {
@@ -133,7 +143,12 @@ export function renderInline(src: string): DocumentFragment {
     },
     open(style, href) {
       let el: HTMLElement;
-      if (style === "link" || style === "image") {
+      if (style === "wiki") {
+        el = document.createElement("span");
+        el.className = "cm-md-link cm-md-wikilink";
+        el.dataset.wikilink = href ?? "";
+        el.title = href ?? "";
+      } else if (style === "link" || style === "image") {
         el = document.createElement("span");
         el.className = style === "link" ? "cm-md-link" : "cm-md-image-alt";
         if (href) el.title = href;
