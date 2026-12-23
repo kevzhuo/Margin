@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="src-tauri/icons/128x128@2x.png" width="128" height="128" alt="Margin's icon: a red notebook ringed by a gold orbit, over a pale planet in a starry sky">
+  <img src="src-tauri/icons/128x128@2x.png" width="128" height="128" alt="Margin's icon: a copper lamp shining on a ruled page with a red margin line, in front of a city at night">
 </p>
 
 <h1 align="center">Margin</h1>
