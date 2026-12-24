@@ -210,7 +210,7 @@ test.describe("full width", () => {
 
   test("is available from the command palette", async ({ page }) => {
     await openApp(page);
-    await page.keyboard.press("Control+Shift+p");
+    await page.keyboard.press("ControlOrMeta+Shift+p");
     await page.keyboard.type("full width");
     await page.keyboard.press("Enter");
     await expect(page.getByRole("button", { name: "Full width" })).toHaveAttribute("aria-pressed", "true");

@@ -49,7 +49,7 @@ test("edits survive a reload", async ({ page }) => {
 });
 
 test("quick switcher opens a note by name", async ({ page }) => {
-  await page.keyboard.press("Control+p");
+  await page.keyboard.press("ControlOrMeta+p");
   const dialog = page.getByRole("dialog", { name: "Quick switcher" });
   await expect(dialog).toBeVisible();
   await page.keyboard.type("road");
@@ -92,7 +92,7 @@ test("a new note opens with its title selected, and typing names it", async ({ p
   await page.keyboard.type("s");
   await expect(page.locator(".cm-line.cm-md-h1")).toContainText("My first notes");
   // Undo history survived the rename.
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await expect(page.locator(".cm-line.cm-md-h1")).not.toContainText("notes");
 });
 

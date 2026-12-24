@@ -20,6 +20,13 @@ export const test = base.extend<{ consoleErrors: string[] }>({
 
 export { expect };
 
+/**
+ * Tests use the shortcuts of the system they run on. "ControlOrMeta" presses
+ * Command on a Mac and Ctrl elsewhere, and playwright.config.ts has the page
+ * report the same system, so Margin listens for the same key.
+ */
+export const onMac = process.platform === "darwin";
+
 export const DESIGN_NOTE = "Editor design notes";
 
 /** Load the app with a fresh demo vault (localStorage cleared). */

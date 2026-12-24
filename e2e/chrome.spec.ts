@@ -52,9 +52,9 @@ test("sidebar and outline panels toggle from the top bar and keyboard", async ({
   await page.getByRole("button", { name: "Toggle outline panel" }).click();
   await expect(page.locator(".outline")).toBeHidden();
   await expect(outline).toHaveAttribute("inert", "");
-  await page.keyboard.press("Control+Shift+\\");
+  await page.keyboard.press("ControlOrMeta+Shift+\\");
   await expect(page.locator(".outline")).toBeVisible();
-  await page.keyboard.press("Control+\\");
+  await page.keyboard.press("ControlOrMeta+\\");
   await expect(page.locator(".sidebar")).toBeHidden();
 });
 

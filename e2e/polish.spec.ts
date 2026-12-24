@@ -52,7 +52,7 @@ test.describe("polish", () => {
   });
 
   test("search results highlight the match they jump to", async ({ page }) => {
-    await page.keyboard.press("Control+p");
+    await page.keyboard.press("ControlOrMeta+p");
     await page.keyboard.type("IME composition");
     await expect(page.locator(".palette-item.kind-hit")).toHaveCount(1);
     await page.keyboard.press("Enter");

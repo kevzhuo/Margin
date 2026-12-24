@@ -260,6 +260,9 @@ every menu item has a command.
 | Rust tests (`cargo test` in `src-tauri`) | Rust | Every file operation in a temporary folder: atomic writes, path confinement, naming, search, the watcher's filtering, the menu's ids and shortcuts |
 
 `npm run check` runs the type checker, the unit tests and the end-to-end tests.
+End-to-end tests use the shortcuts of the system they run on: press
+`ControlOrMeta+…`, not `Control+…`, and use `onMac` from `e2e/helpers.ts` where
+the expected text differs.
 The end-to-end suite runs in Chromium, so behaviour specific to the Mac's
 WebKit (trackpad gestures, the window's appearance) is worth checking by hand
 in the desktop app.

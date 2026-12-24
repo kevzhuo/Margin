@@ -1,4 +1,4 @@
-import { activePath, blurEditor, caretPos, docText, expect, lineWithText, openApp, test } from "./helpers";
+import { activePath, blurEditor, caretPos, docText, expect, lineWithText, onMac, openApp, test } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await openApp(page);
@@ -23,9 +23,9 @@ test("back and forward move through visited notes", async ({ page }) => {
   await expect(forward).toBeEnabled();
   // Keyboard, with focus in the editor: Mod+[ goes back instead of outdenting.
   await page.locator(".cm-content").focus();
-  await page.keyboard.press("Control+[");
+  await page.keyboard.press("ControlOrMeta+[");
   await expect.poll(() => activePath(page)).toMatch(/Editor design notes\.md$/);
-  await page.keyboard.press("Control+]");
+  await page.keyboard.press("ControlOrMeta+]");
   await expect.poll(() => activePath(page)).toMatch(/Roadmap\.md$/);
 });
 
@@ -49,7 +49,7 @@ test("returning to a note restores the caret and scroll position", async ({ page
 });
 
 test("full-text search jumps to and selects the match", async ({ page }) => {
-  await page.keyboard.press("Control+Shift+F");
+  await page.keyboard.press("ControlOrMeta+Shift+F");
   const dialog = page.getByRole("dialog", { name: "Quick switcher" });
   await page.keyboard.type("right, make");
   const hit = dialog.locator(".palette-item.kind-hit").first();
@@ -63,7 +63,7 @@ test("full-text search jumps to and selects the match", async ({ page }) => {
 });
 
 test("search results name the note and section, and show the line without Markdown", async ({ page }) => {
-  await page.keyboard.press("Control+Shift+F");
+  await page.keyboard.press("ControlOrMeta+Shift+F");
   const dialog = page.getByRole("dialog", { name: "Quick switcher" });
   await page.keyboard.type("atomic");
   const hit = dialog.locator(".palette-item.kind-hit").first();
@@ -86,7 +86,7 @@ test("the palette lists recent notes first and can create a note by name", async
   await page.locator(".tree-row", { hasText: "Roadmap" }).click();
   await page.locator(".tree-row", { hasText: "Inbox" }).click();
   await expect.poll(() => activePath(page)).toMatch(/Inbox\.md$/);
-  await page.keyboard.press("Control+p");
+  await page.keyboard.press("ControlOrMeta+p");
   const dialog = page.getByRole("dialog", { name: "Quick switcher" });
   await expect(dialog.locator(".palette-title").nth(0)).toHaveText("Inbox");
   await expect(dialog.locator(".palette-title").nth(1)).toHaveText("Roadmap");
@@ -101,7 +101,7 @@ test("the palette lists recent notes first and can create a note by name", async
 });
 
 test("command mode runs commands and shows their shortcuts", async ({ page }) => {
-  await page.keyboard.press("Control+Shift+p");
+  await page.keyboard.press("ControlOrMeta+Shift+p");
   const dialog = page.getByRole("dialog", { name: "Command palette" });
   await expect(dialog.getByRole("textbox")).toHaveValue(">");
   await page.keyboard.type("dark");
@@ -109,11 +109,11 @@ test("command mode runs commands and shows their shortcuts", async ({ page }) =>
   await page.keyboard.press("Enter");
   await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
 
-  await page.keyboard.press("Control+Shift+p");
+  await page.keyboard.press("ControlOrMeta+Shift+p");
   await page.keyboard.type("sidebar");
-  await expect(page.locator(".palette-item.on .palette-kbd")).toHaveText("Ctrl+\\");
+  await expect(page.locator(".palette-item.on .palette-kbd")).toHaveText(onMac ? "⌘\\" : "Ctrl+\\");
   // Backspace on a lone ">" leaves command mode.
-  await page.keyboard.press("Control+a");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type(">");
   await page.keyboard.press("Backspace");
   await expect(page.getByRole("dialog", { name: "Quick switcher" })).toBeVisible();

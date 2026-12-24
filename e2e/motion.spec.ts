@@ -62,7 +62,7 @@ test("the bubble toolbar animates in once and follows the selection without bein
 });
 
 test("menus and dialogs play an exit animation before unmounting", async ({ page }) => {
-  await page.keyboard.press("Control+p");
+  await page.keyboard.press("ControlOrMeta+p");
   const palette = page.locator(".palette");
   await expect(palette).toBeVisible();
   await page.keyboard.press("Escape");
@@ -85,7 +85,7 @@ test.describe("with reduced motion", () => {
     // No transition: the width is already 0 on the next frame.
     await page.waitForTimeout(50);
     expect((await page.locator(".sidebar-shell").boundingBox())?.width).toBe(0);
-    await page.keyboard.press("Control+p");
+    await page.keyboard.press("ControlOrMeta+p");
     await page.keyboard.press("Escape");
     await expect(page.locator(".palette")).toHaveCount(0, { timeout: 100 });
   });

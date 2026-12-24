@@ -65,9 +65,10 @@ test("slash menu inserts a heading", async ({ page }) => {
   await expect(menu.locator("li").first()).toContainText("Text");
   await page.keyboard.type("head");
   await expect(menu.locator("li")).toHaveCount(3);
+  await page.waitForTimeout(150); // CodeMirror's interactionDelay: a key right after an update is ignored
   await page.keyboard.press("ArrowDown");
   await expect(menu.locator("li[aria-selected]")).toContainText("Heading 2");
-  await page.waitForTimeout(150); // CodeMirror's interactionDelay: Enter right after an update is ignored
+  await page.waitForTimeout(150);
   await page.keyboard.press("Enter");
   await expect(menu).toBeHidden();
   await page.keyboard.type("New section");
@@ -178,10 +179,10 @@ test("Mod+B wraps the selection in bold", async ({ page }) => {
     view.dispatch({ selection: { anchor: from, head: from + 5 } });
     view.focus();
   });
-  await page.keyboard.press("Control+b");
+  await page.keyboard.press("ControlOrMeta+b");
   await expect.poll(() => docText(page)).toContain("source of **truth**, never");
   await expect(line.locator(".cm-md-mark")).toHaveText(["**", "**"]);
-  await page.keyboard.press("Control+b");
+  await page.keyboard.press("ControlOrMeta+b");
   await expect.poll(() => docText(page)).toContain("source of truth, never");
 });
 
@@ -206,10 +207,10 @@ test("a task shows only its checkbox while you edit it, and Backspace at its sta
 test("Mod+Enter turns the caret line into a task and toggles it", async ({ page }) => {
   const line = lineWithText(page, "Everything else reads like");
   await clickLine(line, 20);
-  await page.keyboard.press("Control+Enter");
+  await page.keyboard.press("ControlOrMeta+Enter");
   await expect.poll(() => docText(page)).toContain("- [ ] The editor should feel like");
   await expect(line).toHaveClass(/cm-md-task/);
-  await page.keyboard.press("Control+Enter");
+  await page.keyboard.press("ControlOrMeta+Enter");
   await expect.poll(() => docText(page)).toContain("- [x] The editor should feel like");
 });
 

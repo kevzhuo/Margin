@@ -115,10 +115,10 @@ test("settings change the text size, font and line width", async ({ page }) => {
   await expect(settings).toBeHidden();
 
   // Keyboard zoom.
-  await page.keyboard.press("Control+-");
+  await page.keyboard.press("ControlOrMeta+-");
   await expect(editor).toHaveCSS("font-size", "19px");
-  await page.keyboard.press("Control+=");
-  await page.keyboard.press("Control+=");
+  await page.keyboard.press("ControlOrMeta+=");
+  await page.keyboard.press("ControlOrMeta+=");
   await expect(editor).toHaveCSS("font-size", "21px");
 
   // Settings survive a reload.
