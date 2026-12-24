@@ -78,6 +78,10 @@ a path is inside a folder).
 - `index.ts` picks one at startup. Tests can inject their own through
   `window.__MARGIN_BACKEND__`.
 
+The `attachments` folder at the top of the vault is storage, so `listTree` and
+search leave it out, whatever it holds. Work that must see every note (updating
+links after a move, finding unused images) passes `includeAttachments`.
+
 ## State (`src/state/`)
 
 `store.ts` is a single zustand store. Components subscribe to the slices they

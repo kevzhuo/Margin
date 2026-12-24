@@ -40,8 +40,8 @@ export class TauriBackend implements VaultBackend {
     return path ? invoke<string>("create_vault", { path }) : null;
   }
 
-  listTree(root: string): Promise<FileNode[]> {
-    return invoke<FileNode[]>("list_tree", { root });
+  listTree(root: string, options: { includeAttachments?: boolean } = {}): Promise<FileNode[]> {
+    return invoke<FileNode[]>("list_tree", { root, includeAttachments: options.includeAttachments ?? false });
   }
 
   readNote(path: string): Promise<string> {

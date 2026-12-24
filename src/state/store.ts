@@ -466,7 +466,7 @@ export const useStore = create<AppState>((set, get) => {
     let nodes: FileNode[];
     let mentioning: Set<string>;
     try {
-      nodes = allNodes(await backend.listTree(root));
+      nodes = allNodes(await backend.listTree(root, { includeAttachments: true }));
       // Only notes that name what moved can link into it, and the backend finds
       // those in one pass, so the rest of the vault isn't read.
       mentioning = new Set(await backend.notesContaining(root, linkNeedles(from)));
@@ -1241,14 +1241,15 @@ export const useStore = create<AppState>((set, get) => {
     async scanAttachments() {
       const { backend, vaultRoot } = get();
       if (!backend || !vaultRoot) return null;
-      // The open note's latest text counts, and the list of notes is current.
+      // The open note's latest text counts.
       await get().flushSave();
-      await get().refreshTree();
+      // Notes the sidebar hides count too: an image only they use is still in use.
+      const tree = await backend.listTree(vaultRoot, { includeAttachments: true });
       // A note that can't be read fails the whole scan rather than make its images look unused.
       const [images, notes] = await Promise.all([
         backend.listImages(vaultRoot),
         Promise.all(
-          flattenFiles(get().tree)
+          flattenFiles(tree)
             .filter((f) => isMarkdown(f.name))
             .map(async (f) => ({ path: f.path, text: await backend.readNote(f.path) })),
         ),

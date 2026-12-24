@@ -146,6 +146,18 @@ describe("attachments", () => {
     const names = flattenFiles(await backend.listTree(R)).map((f) => f.name);
     expect(names).not.toContain("escape.png");
   });
+
+  it("keeps the top attachments folder out of the tree and search, whatever is in it", async () => {
+    await backend.writeNote(`${R}/attachments/diagrams/Hidden.md`, "sunset");
+    await backend.writeNote(`${R}/Alpha/attachments/Mine.md`, "sunset");
+    const tree = await backend.listTree(R);
+    expect(tree.map((n) => n.name)).not.toContain("attachments");
+    // Only the top one is storage: a folder of that name elsewhere is the user's own.
+    expect(flattenFiles(tree).map((f) => f.name)).toContain("Mine.md");
+    expect((await backend.searchVault(R, "sunset")).map((h) => h.path)).toEqual([`${R}/Alpha/attachments/Mine.md`]);
+    const all = flattenFiles(await backend.listTree(R, { includeAttachments: true })).map((f) => f.name);
+    expect(all).toContain("Hidden.md");
+  });
 });
 
 describe("folders and search", () => {

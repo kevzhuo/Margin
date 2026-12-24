@@ -70,8 +70,13 @@ export interface VaultBackend {
    */
   createVault(): Promise<string | null>;
 
-  /** Recursively list the vault: folders, notes and PDFs. Hidden entries and other files are omitted. */
-  listTree(root: string): Promise<FileNode[]>;
+  /**
+   * Recursively list the vault: folders, notes and PDFs. Hidden entries and
+   * other files are omitted, and so is the top `attachments` folder with
+   * everything in it, unless `includeAttachments` is set. Set it for work that
+   * must see every note, such as updating links or finding unused images.
+   */
+  listTree(root: string, options?: { includeAttachments?: boolean }): Promise<FileNode[]>;
 
   readNote(path: string): Promise<string>;
 
@@ -84,7 +89,7 @@ export interface VaultBackend {
   /** Create `<dir>/<name>`, de-duplicating the name. Resolves to the new path. */
   createFolder(dir: string, name: string): Promise<string>;
 
-  /** Case-insensitive full-text search over every note in the vault. */
+  /** Case-insensitive full-text search over every note in the vault, except in the `attachments` folder. */
   searchVault(root: string, query: string, limit?: number): Promise<SearchHit[]>;
 
   /** Paths of the notes whose text contains any of `needles`, ignoring case. Notes that can't be read are included. */

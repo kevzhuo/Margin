@@ -1,4 +1,4 @@
-import { sanitizeFileName } from "../state/attachments";
+import { ATTACHMENTS_DIR, sanitizeFileName } from "../state/attachments";
 import {
   assetPath,
   basename,
@@ -247,7 +247,7 @@ export class MemoryBackend implements VaultBackend {
     return root;
   }
 
-  async listTree(root: string): Promise<FileNode[]> {
+  async listTree(root: string, options: { includeAttachments?: boolean } = {}): Promise<FileNode[]> {
     const prefix = root.endsWith("/") ? root : root + "/";
     const dirs = new Map<string, FileNode>();
     const rootChildren: FileNode[] = [];
@@ -281,7 +281,8 @@ export class MemoryBackend implements VaultBackend {
       for (const n of list) if (n.children) sort(n.children);
     };
     sort(rootChildren);
-    return rootChildren;
+    if (options.includeAttachments) return rootChildren;
+    return rootChildren.filter((n) => !(n.kind === "dir" && n.name === ATTACHMENTS_DIR));
   }
 
   async readNote(path: string): Promise<string> {
@@ -393,7 +394,7 @@ export class MemoryBackend implements VaultBackend {
     const prefix = root.endsWith("/") ? root : root + "/";
     const hits: SearchHit[] = [];
     const paths = Object.keys(this.files)
-      .filter((p) => p.startsWith(prefix) && isMarkdown(p))
+      .filter((p) => p.startsWith(prefix) && isMarkdown(p) && !isWithin(p, joinPath(root, ATTACHMENTS_DIR)))
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
     for (const path of paths) {
       let perFile = 0;

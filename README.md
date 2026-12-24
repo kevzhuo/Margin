@@ -61,7 +61,8 @@ and Linux too.
 
 Paste a screenshot, drag in photos, or type `/image`. Each image is copied into
 an `attachments` folder in your vault and linked with an ordinary relative
-path, so other Markdown apps show it too.
+path, so other Markdown apps show it too. The sidebar and search leave that
+folder out, whatever is in it.
 
 When pictures pile up, **Manage Attachments** shows every image in the vault,
 which notes use it, and lets you clear out the ones no note uses any more (they

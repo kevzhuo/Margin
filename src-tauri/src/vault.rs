@@ -553,14 +553,10 @@ pub fn save_attachment_in(dir: &Path, name: &str, data: &[u8]) -> Result<PathBuf
     Err("Too many images with that name".to_string())
 }
 
-/// The attachments folder holds images, not notes, so the sidebar hides it
-/// while it has no notes in it.
+/// The attachments folder at the top of the vault is storage, not notes, so
+/// the sidebar and search leave it out, whatever is inside.
 pub fn hide_attachments_folder(nodes: &mut Vec<FileNode>) {
-    nodes.retain(|n| {
-        !(n.kind == "dir"
-            && n.name == ATTACHMENTS_DIR
-            && n.children.as_ref().map_or(true, |c| c.is_empty()))
-    });
+    nodes.retain(|n| !(n.kind == "dir" && n.name == ATTACHMENTS_DIR));
 }
 
 /// Create `<dir>/<name>`, de-duplicating as `<name> 2`, `<name> 3`, ...
@@ -599,14 +595,17 @@ fn collect_notes(nodes: &[FileNode], out: &mut Vec<String>) {
 }
 
 /// Case-insensitive substring search over every note under `root`, in the
-/// same order the sidebar lists them.
+/// same order the sidebar lists them. Like the sidebar, skips the attachments
+/// folder.
 pub fn search_dir(root: &Path, query: &str, limit: usize) -> Result<Vec<SearchHit>, String> {
     let needle = query.trim().to_lowercase();
     if needle.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
+    let mut tree = list_tree_at(root)?;
+    hide_attachments_folder(&mut tree);
     let mut files = Vec::new();
-    collect_notes(&list_tree_at(root)?, &mut files);
+    collect_notes(&tree, &mut files);
     let mut hits = Vec::new();
     for path in files {
         let too_big = fs::metadata(&path)
@@ -901,16 +900,21 @@ fn allow_assets(app: &AppHandle, given: &Path, canonical: &Path) {
     }
 }
 
+/// `include_attachments` lists the attachments folder too, for work that must
+/// see every note (updating links, finding unused images).
 #[tauri::command]
 pub fn list_tree(
     root: String,
+    include_attachments: Option<bool>,
     app: AppHandle,
     state: State<'_, VaultState>,
 ) -> Result<Vec<FileNode>, String> {
     let canonical = state.set_root(Path::new(&root))?;
     allow_assets(&app, Path::new(&root), &canonical);
     let mut nodes = list_tree_at(&canonical)?;
-    hide_attachments_folder(&mut nodes);
+    if !include_attachments.unwrap_or(false) {
+        hide_attachments_folder(&mut nodes);
+    }
     Ok(nodes)
 }
 
@@ -1496,7 +1500,7 @@ mod tests {
     }
 
     #[test]
-    fn hides_the_attachments_folder_until_it_holds_notes() {
+    fn always_hides_the_attachments_folder_at_the_top_of_the_vault() {
         let tmp = tempdir().unwrap();
         let root = tmp.path();
         fs::create_dir(root.join(ATTACHMENTS_DIR)).unwrap();
@@ -1507,10 +1511,33 @@ mod tests {
         hide_attachments_folder(&mut tree);
         assert_eq!(names(&tree), vec!["Empty", "Note.md"]);
 
-        fs::write(root.join(ATTACHMENTS_DIR).join("About images.md"), "n").unwrap();
+        // Subfolders and notes inside don't bring it back.
+        let diagrams = root.join(ATTACHMENTS_DIR).join("diagrams");
+        fs::create_dir(&diagrams).unwrap();
+        fs::write(diagrams.join("About images.md"), "n").unwrap();
+        // Only the top one is storage: a folder of that name elsewhere is the user's own.
+        fs::create_dir(root.join("Empty").join(ATTACHMENTS_DIR)).unwrap();
         let mut tree = list_tree_at(root).unwrap();
         hide_attachments_folder(&mut tree);
-        assert_eq!(names(&tree), vec!["attachments", "Empty", "Note.md"]);
+        assert_eq!(names(&tree), vec!["Empty", "Note.md"]);
+        assert_eq!(
+            names(tree[0].children.as_ref().unwrap()),
+            vec!["attachments"]
+        );
+    }
+
+    #[test]
+    fn search_skips_the_attachments_folder_but_link_updates_see_it() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join(ATTACHMENTS_DIR)).unwrap();
+        fs::write(root.join(ATTACHMENTS_DIR).join("Hidden.md"), "sunset").unwrap();
+        fs::write(root.join("Note.md"), "sunset").unwrap();
+        let hits = search_dir(root, "sunset", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].path.ends_with("Note.md"));
+        let mentioning = notes_containing_in(root, &["sunset".to_string()]).unwrap();
+        assert_eq!(mentioning.len(), 2);
     }
 
     #[test]

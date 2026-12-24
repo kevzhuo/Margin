@@ -784,6 +784,23 @@ describe("attachments", () => {
     expect(gone).toContain("gone.png");
   });
 
+  it("counts images used only by a note inside the hidden attachments folder", async () => {
+    const store = await fresh();
+    await store.getState().saveImages([png("used.png")]);
+    const hidden = `${R}/attachments/About.md`;
+    await backend.writeNote(hidden, "![](used.png)");
+    const scan = (await store.getState().scanAttachments())!;
+    expect(scan.usage.get(`${R}/attachments/used.png`)).toEqual([{ notePath: hidden, line: 1 }]);
+  });
+
+  it("updates links in a note inside the hidden attachments folder when their target moves", async () => {
+    const store = await fresh();
+    const hidden = `${R}/attachments/About.md`;
+    await backend.writeNote(hidden, "[design](../Projects/Editor%20design%20notes.md)");
+    await store.getState().renamePath(DESIGN, "Design");
+    await vi.waitFor(async () => expect(await backend.readNote(hidden)).toBe("[design](../Projects/Design.md)"));
+  });
+
   it("moves images to the trash and says so", async () => {
     const store = await fresh();
     await store.getState().saveImages([png("a.png"), png("b.png")]);
