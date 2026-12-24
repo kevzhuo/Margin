@@ -1,7 +1,7 @@
 import type { EditorView } from "@codemirror/view";
 import { insertLink, insertMathBlock, setHeading, toggleBlockquote, toggleInline, toggleTask } from "../editor/commands";
 import { pickImages } from "../editor/images";
-import { appCommands } from "./appCommands";
+import { appCommands, closeWindow } from "./appCommands";
 import { useStore } from "./store";
 
 /** Formatting items run against the editor. */
@@ -25,6 +25,7 @@ const FORMAT: Record<string, (view: EditorView) => boolean> = {
 const EXTRA: Record<string, () => void> = {
   // The command list shows every shortcut beside its command.
   "help.shortcuts": () => useStore.getState().openPalette(">"),
+  "window.close": closeWindow,
   "app.quit": () =>
     void import("@tauri-apps/api/core")
       .then(({ invoke }) => quitAfterSaving(invoke))

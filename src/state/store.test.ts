@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEMO_ROOT, MemoryBackend } from "../backend/memory";
 import { flattenFiles, type WatchEvent } from "../backend/types";
+import { activeTabOf, tabPath, type OpenTabs } from "./tabs";
 
 const R = DEMO_ROOT;
 const DESIGN = `${R}/Projects/Editor design notes.md`;
@@ -25,6 +26,9 @@ class FakeBackend extends MemoryBackend {
 }
 
 type Store = typeof import("./store");
+
+/** The files the tab in front can go back and forward through. */
+const historyOf = (open: OpenTabs) => activeTabOf(open)?.history ?? [];
 
 let backend: FakeBackend;
 let mod: Store;
@@ -345,7 +349,7 @@ describe("navigation history", () => {
     const s = () => store.getState();
     await s().openNote(ROADMAP);
     await s().openNote(INBOX);
-    expect(s().history).toEqual([DESIGN, ROADMAP, INBOX]);
+    expect(historyOf(s())).toEqual([DESIGN, ROADMAP, INBOX]);
     expect(mod.canGoBack(s())).toBe(true);
     expect(mod.canGoForward(s())).toBe(false);
 
@@ -359,7 +363,7 @@ describe("navigation history", () => {
 
     const journal = `${R}/Journal/2026-11-04.md`;
     await s().openNote(journal);
-    expect(s().history).toEqual([DESIGN, ROADMAP, journal]);
+    expect(historyOf(s())).toEqual([DESIGN, ROADMAP, journal]);
     expect(mod.canGoForward(s())).toBe(false);
   });
 
@@ -369,7 +373,7 @@ describe("navigation history", () => {
     await s().openNote(ROADMAP);
     await s().openNote(INBOX);
     await s().deletePath(ROADMAP);
-    expect(s().history).toEqual([DESIGN, INBOX]);
+    expect(historyOf(s())).toEqual([DESIGN, INBOX]);
     await s().goBack();
     expect(s().activePath).toBe(DESIGN);
   });
@@ -381,6 +385,318 @@ describe("navigation history", () => {
     await s().openNote(INBOX);
     await s().openNote(ROADMAP);
     expect(s().recent.slice(0, 3)).toEqual([ROADMAP, INBOX, DESIGN]);
+  });
+});
+
+describe("leaving a note safely", () => {
+  const INBOX = `${R}/Inbox.md`;
+  const failSaves = () => {
+    const writeNote = backend.writeNote.bind(backend);
+    backend.writeNote = async () => {
+      throw new Error("disk full");
+    };
+    return () => (backend.writeNote = writeNote);
+  };
+  /** Make reading `path` wait until the returned function is called. */
+  const holdRead = (path: string) => {
+    const readNote = backend.readNote.bind(backend);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    backend.readNote = async (p) => {
+      if (p === path) await held;
+      return readNote(p);
+    };
+    return release;
+  };
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+
+  it("asks before leaving a note that can't be saved, and staying keeps its text", async () => {
+    const store = await fresh();
+    const s = () => store.getState();
+    const savesWork = failSaves();
+    s().updateContent("# Editor design notes\n\nPrecious");
+    const opening = s().openNote(ROADMAP);
+    await settle();
+    expect(s().confirmRequest).toMatchObject({ title: "Leave “Editor design notes” without saving?", focusCancel: true });
+    s().resolveConfirm(false);
+    await opening;
+    expect(s().activePath).toBe(DESIGN);
+    expect(s().dirty).toBe(true);
+    // Once saving works again, nothing was lost.
+    savesWork();
+    await s().openNote(ROADMAP);
+    expect(s().activePath).toBe(ROADMAP);
+    expect(await backend.readNote(DESIGN)).toContain("Precious");
+  });
+
+  it("leaves without saving only when told to", async () => {
+    const store = await fresh();
+    const s = () => store.getState();
+    failSaves();
+    s().updateContent("lost on purpose");
+    const opening = s().openNote(ROADMAP);
+    await settle();
+    s().resolveConfirm(true);
+    await opening;
+    expect(s().activePath).toBe(ROADMAP);
+    expect(s().dirty).toBe(false);
+    expect(await backend.readNote(DESIGN)).not.toContain("lost on purpose");
+  });
+
+  it("asks before closing the vault or opening another with text that can't be saved", async () => {
+    const store = await fresh();
+    const s = () => store.getState();
+    failSaves();
+    s().updateContent("unsaved");
+    for (const leave of [() => s().closeVault(), () => s().openVault("/Other")]) {
+      const leaving = leave();
+      await settle();
+      expect(s().confirmRequest).not.toBeNull();
+      s().resolveConfirm(false);
+      await leaving;
+      expect(s().vaultRoot).toBe(R);
+      expect(s().activePath).toBe(DESIGN);
+      expect(s().dirty).toBe(true);
+    }
+  });
+
+  it("ends on the note asked for last, however long an earlier one takes to load", async () => {
+    const store = await fresh();
+    const s = () => store.getState();
+    const release = holdRead(ROADMAP);
+    const slow = s().openNote(ROADMAP, { jump: { line: 2 } });
+    await settle();
+    await s().openNote(INBOX, { jump: { line: 1 } });
+    release();
+    await slow;
+    expect(s().activePath).toBe(INBOX);
+    expect(s().content).toContain("# Inbox");
+    // The late one doesn't take the other's place in the caret's plans either.
+    expect(s().jump).toEqual({ path: INBOX, line: 1 });
+  });
+
+  it("stays put when the open note is asked for again while another loads", async () => {
+    const store = await fresh();
+    const s = () => store.getState();
+    const release = holdRead(ROADMAP);
+    const slow = s().openNote(ROADMAP, { newTab: true });
+    await settle();
+    await s().openNote(DESIGN);
+    release();
+    await slow;
+    expect(s().activePath).toBe(DESIGN);
+  });
+
+  it("doesn't open a note from the old vault after switching vaults", async () => {
+    const store = await fresh();
+    const s = () => store.getState();
+    const release = holdRead(ROADMAP);
+    const slow = s().openNote(ROADMAP);
+    await settle();
+    await s().openVault("/Other");
+    release();
+    await slow;
+    expect(s().activePath).toBeNull();
+    expect(s().tabs).toEqual([]);
+  });
+
+  it("saves what is typed while the next note loads", async () => {
+    const store = await fresh();
+    const s = () => store.getState();
+    const release = holdRead(ROADMAP);
+    const opening = s().openNote(ROADMAP);
+    await settle();
+    s().updateContent("# Design\n\nTyped at the last moment");
+    release();
+    await opening;
+    expect(s().activePath).toBe(ROADMAP);
+    // The title changed too, so the file was renamed on the way out.
+    expect(await backend.readNote(`${R}/Projects/Design.md`)).toContain("Typed at the last moment");
+  });
+
+  it("saves what is typed while a save is under way", async () => {
+    const store = await fresh();
+    const s = () => store.getState();
+    const writeNote = backend.writeNote.bind(backend);
+    backend.writeNote = async (path, content) => {
+      await writeNote(path, content);
+      if (content === "first") s().updateContent("first, then more");
+    };
+    s().updateContent("first");
+    expect(await s().finishPending()).toBe(true);
+    expect(await backend.readNote(DESIGN)).toBe("first, then more");
+  });
+});
+
+describe("tabs", () => {
+  const INBOX = `${R}/Inbox.md`;
+  const JOURNAL = `${R}/Journal/2026-11-04.md`;
+  const reload = async () => {
+    vi.resetModules();
+    window.__MARGIN_BACKEND__ = backend;
+    mod = await import("./store");
+    await mod.useStore.getState().init();
+    return mod.useStore;
+  };
+  /** A store with a tab for each of these besides the design note, the last one in front. */
+  const withTabs = async (...paths: string[]) => {
+    const store = await fresh();
+    for (const path of paths) await store.getState().openNote(path, { newTab: true });
+    return store;
+  };
+  const paths = () => mod.useStore.getState().tabs.map(tabPath);
+  const idOf = (path: string) => mod.useStore.getState().tabs.find((t) => tabPath(t) === path)!.id;
+
+  it("starts with one, and opening a note reuses it unless a new tab is asked for", async () => {
+    const store = await fresh();
+    const s = () => store.getState();
+    expect(paths()).toEqual([DESIGN]);
+    await s().openNote(ROADMAP);
+    expect(paths()).toEqual([ROADMAP]);
+    await s().openNote(INBOX, { newTab: true });
+    expect(paths()).toEqual([ROADMAP, INBOX]);
+    expect(s().activePath).toBe(INBOX);
+    // Already open: its tab comes forward.
+    await s().openNote(ROADMAP);
+    expect(paths()).toEqual([ROADMAP, INBOX]);
+    expect(s().activePath).toBe(ROADMAP);
+  });
+
+  it("saves the note in front before switching", async () => {
+    const store = await withTabs(ROADMAP);
+    const s = () => store.getState();
+    s().updateContent("# Roadmap\n\nedited");
+    await s().selectTab(idOf(DESIGN));
+    expect(backend.writes).toEqual([[ROADMAP, "# Roadmap\n\nedited"]]);
+    expect(s().content).toContain("# Editor design notes");
+  });
+
+  it("gives each tab its own back and forward", async () => {
+    const store = await withTabs(ROADMAP);
+    const s = () => store.getState();
+    await s().openNote(INBOX);
+    expect(mod.canGoBack(s())).toBe(true);
+    await s().selectTab(idOf(DESIGN));
+    expect(mod.canGoBack(s())).toBe(false);
+    await s().selectTab(idOf(INBOX));
+    await s().goBack();
+    expect(s().activePath).toBe(ROADMAP);
+    expect(paths()).toEqual([DESIGN, ROADMAP]);
+  });
+
+  it("two quick presses of next tab move two along, even when loading is slow", async () => {
+    const store = await withTabs(ROADMAP, INBOX, JOURNAL);
+    const s = () => store.getState();
+    await s().selectTab(idOf(DESIGN));
+    await Promise.all([s().cycleTab(1), s().cycleTab(1)]);
+    expect(s().activePath).toBe(INBOX);
+    await Promise.all([s().cycleTab(-1), s().cycleTab(-1), s().cycleTab(-1)]);
+    expect(s().activePath).toBe(JOURNAL);
+  });
+
+  it("keeps both of two new tabs opened in quick succession", async () => {
+    const store = await fresh();
+    const s = () => store.getState();
+    await Promise.all([s().openNote(ROADMAP, { newTab: true }), s().openNote(INBOX, { newTab: true })]);
+    expect(paths()).toEqual([DESIGN, ROADMAP, INBOX]);
+    expect(s().activePath).toBe(INBOX);
+  });
+
+  it("closes a tab, moving to the next, and never the last one", async () => {
+    const store = await withTabs(ROADMAP, INBOX);
+    const s = () => store.getState();
+    await s().closeTab(idOf(DESIGN));
+    expect(paths()).toEqual([ROADMAP, INBOX]);
+    expect(s().activePath).toBe(INBOX);
+    s().updateContent("# Inbox\n\nedited");
+    await s().closeTab(idOf(INBOX));
+    expect(s().activePath).toBe(ROADMAP);
+    expect(await backend.readNote(INBOX)).toBe("# Inbox\n\nedited");
+    await s().closeTab(idOf(ROADMAP));
+    expect(paths()).toEqual([ROADMAP]);
+  });
+
+  it("follows renames and moves in every tab", async () => {
+    const store = await withTabs(ROADMAP, INBOX);
+    const s = () => store.getState();
+    await s().renamePath(ROADMAP, "Plan");
+    await s().movePath(`${R}/Projects`, `${R}/Journal`);
+    expect(paths()).toEqual([`${R}/Journal/Projects/Editor design notes.md`, `${R}/Journal/Projects/Plan.md`, INBOX]);
+    await s().cycleTab(-1);
+    expect(s().content).toContain("# Plan");
+  });
+
+  it("leaving a note whose title changed keeps its tab on the renamed file", async () => {
+    const store = await withTabs(ROADMAP);
+    const s = () => store.getState();
+    s().updateContent(s().content!.replace(/^# .*$/m, "# Plan"));
+    await s().cycleTab(1);
+    expect(s().activePath).toBe(DESIGN);
+    expect(paths()).toEqual([DESIGN, `${R}/Projects/Plan.md`]);
+  });
+
+  it("deleting the note in front closes its tab and shows the next", async () => {
+    const store = await withTabs(ROADMAP, INBOX);
+    const s = () => store.getState();
+    await s().selectTab(idOf(ROADMAP));
+    await s().deletePath(ROADMAP);
+    expect(paths()).toEqual([DESIGN, INBOX]);
+    expect(s().activePath).toBe(INBOX);
+  });
+
+  it("deleting a folder closes the tabs inside it and leaves the one in front", async () => {
+    const store = await withTabs(ROADMAP, INBOX);
+    const s = () => store.getState();
+    await s().deletePath(`${R}/Projects`);
+    expect(paths()).toEqual([INBOX]);
+    expect(s().activePath).toBe(INBOX);
+  });
+
+  it("closes the last tab when every note is gone", async () => {
+    const store = await fresh();
+    const s = () => store.getState();
+    for (const node of [...s().tree]) await s().deletePath(node.path);
+    expect(s().activePath).toBeNull();
+    expect(s().tabs).toEqual([]);
+  });
+
+  it("closes a tab whose file another app deleted, rather than getting stuck on it", async () => {
+    const store = await withTabs(ROADMAP, INBOX);
+    const s = () => store.getState();
+    await s().selectTab(idOf(DESIGN));
+    await backend.deletePath(ROADMAP);
+    await s().cycleTab(1);
+    expect(s().activePath).toBe(DESIGN);
+    expect(s().toasts.at(-1)?.message).toMatch(/^Could not open Roadmap/);
+    await s().cycleTab(1);
+    expect(s().activePath).toBe(INBOX);
+    expect(paths()).toEqual([DESIGN, INBOX]);
+  });
+
+  it("comes back after a restart, without files that have gone", async () => {
+    const store = await withTabs(ROADMAP, INBOX, JOURNAL);
+    await store.getState().selectTab(idOf(INBOX));
+    await backend.deletePath(ROADMAP);
+    const s = (await reload()).getState();
+    expect(paths()).toEqual([DESIGN, INBOX, JOURNAL]);
+    expect(s.activePath).toBe(INBOX);
+  });
+
+  it("opens the last note of a version without tabs", async () => {
+    const store = await fresh();
+    await store.getState().openNote(ROADMAP);
+    const saved = JSON.parse(localStorage.getItem("margin.settings.v1")!);
+    delete saved.openTabs;
+    localStorage.setItem("margin.settings.v1", JSON.stringify(saved));
+    await reload();
+    expect(paths()).toEqual([ROADMAP]);
+  });
+
+  it("creates a note in a new tab when asked", async () => {
+    const store = await fresh();
+    const path = await store.getState().createNote(undefined, "Meeting", { newTab: true });
+    expect(paths()).toEqual([DESIGN, path]);
+    expect(store.getState().activePath).toBe(path);
   });
 });
 
@@ -414,7 +730,7 @@ describe("folders, moves and deletes", () => {
     await s().movePath(DESIGN, folder);
     const moved = `${folder}/Editor design notes.md`;
     expect(s().activePath).toBe(moved);
-    expect(s().history).toEqual([moved]);
+    expect(historyOf(s())).toEqual([moved]);
     expect(s().recent[0]).toBe(moved);
     expect(s().viewStates[moved]).toEqual({ anchor: 5, head: 5, scrollTop: 120 });
     expect(s().viewStates[DESIGN]).toBeUndefined();
@@ -666,7 +982,7 @@ describe("title and file name sync", () => {
     expect(store.getState().activePath).toBe(`${R}/Projects/Untitled.md`);
     await vi.advanceTimersByTimeAsync(mod.TITLE_SYNC_MS);
     expect(store.getState().activePath).toBe(`${R}/Projects/Meeting notes.md`);
-    expect(store.getState().history.at(-1)).toBe(`${R}/Projects/Meeting notes.md`);
+    expect(historyOf(store.getState()).at(-1)).toBe(`${R}/Projects/Meeting notes.md`);
   });
 
   it("follows later title edits while the two stay in sync", async () => {

@@ -3,7 +3,7 @@ import { dirname, fileManagerLabel, isPdf, isWithin, stripExtension, type FileNo
 import { useStore } from "../state/store";
 import { sortTree } from "../state/treeSort";
 import { carriesFiles, droppedPdfs } from "../state/fileDrops";
-import { confirmAndDelete, formatShortcut } from "../state/appCommands";
+import { confirmAndDelete, formatShortcut, modPressed } from "../state/appCommands";
 import { ChevronRight, FilePdf, Folder } from "./icons";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 
@@ -109,11 +109,11 @@ function Row({ node, depth, onMenu, dropTarget, onDragStart }: RowProps) {
       <Tag
         className={`tree-row${selected ? " selected" : ""}${dropTarget === node.path ? " drop-target" : ""}`}
         style={{ paddingLeft: 8 + depth * 14 }}
-        onClick={() => {
+        onClick={(e: MouseEvent) => {
           if (isRenaming) return;
           if (isDir) return toggleDir(node.path);
           useStore.getState().closePeeks();
-          void openNote(node.path);
+          void openNote(node.path, { newTab: modPressed(e) });
         }}
         onContextMenu={(e: MouseEvent) => onMenu(e, node)}
         onDoubleClick={(e: MouseEvent) => {
@@ -162,7 +162,6 @@ function Row({ node, depth, onMenu, dropTarget, onDragStart }: RowProps) {
   );
 }
 
-
 export function FileTree() {
   const fullTree = useStore((s) => s.tree);
   const sortBy = useStore((s) => s.sortBy);
@@ -170,6 +169,7 @@ export function FileTree() {
   const vaultRoot = useStore((s) => s.vaultRoot);
   const backend = useStore((s) => s.backend);
   const expandedDirs = useStore((s) => s.expandedDirs);
+  const openNote = useStore((s) => s.openNote);
   const createNote = useStore((s) => s.createNote);
   const createFolder = useStore((s) => s.createFolder);
   const setRenaming = useStore((s) => s.setRenaming);
@@ -211,6 +211,8 @@ export function FileTree() {
       ];
     }
     return [
+      { label: "Open in new tab", onSelect: () => void openNote(node.path, { newTab: true }) },
+      { separator: true },
       { label: "Rename", hint: "F2", onSelect: () => setRenaming(node.path) },
       { label: "Copy path", onSelect: () => void copyPath(node.path) },
       ...reveal,

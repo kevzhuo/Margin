@@ -200,6 +200,11 @@ export function isWithin(path: string, dir: string): boolean {
   return path.startsWith(dir.endsWith("/") || dir.endsWith("\\") ? dir : dir + "/") || path.startsWith(dir + "\\");
 }
 
+/** Where `path` is once `from` has become `to`: changed if it is `from` or somewhere below it. */
+export function remapPath(path: string, from: string, to: string): string {
+  return isWithin(path, from) ? to + path.slice(from.length) : path;
+}
+
 /**
  * Resolve a relative link (as written in a note) against the note's folder.
  * Handles `./`, `../`, URL-encoded characters and Windows separators.

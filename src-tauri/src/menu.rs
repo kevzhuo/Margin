@@ -17,6 +17,7 @@ pub type Item = (&'static str, &'static str, Option<&'static str>);
 
 pub const FILE: &[Item] = &[
     ("note.new", "New Note", Some("CmdOrCtrl+N")),
+    ("tab.new", "New Tab", Some("CmdOrCtrl+T")),
     ("folder.new", "New Folder", Some("Shift+CmdOrCtrl+N")),
     ("vault.open", "Open Vault…", Some("Shift+CmdOrCtrl+O")),
     ("note.rename", "Rename Note", Some("F2")),
@@ -24,6 +25,13 @@ pub const FILE: &[Item] = &[
     ("note.copyPath", "Copy Note Path", None),
     ("note.delete", "Move Note to Trash", None),
     ("attachments.open", "Manage Attachments…", None),
+];
+
+/// Margin's own, not the native Close Window: that one takes ⌘W, which closes a
+/// tab here (and the window once only one is left).
+pub const CLOSE: &[Item] = &[
+    ("tab.close", "Close Tab", Some("CmdOrCtrl+W")),
+    ("window.close", "Close Window", Some("Shift+CmdOrCtrl+W")),
 ];
 
 pub const FIND: &[Item] = &[
@@ -67,6 +75,8 @@ pub const THEME: &[Item] = &[
 pub const GO: &[Item] = &[
     ("nav.back", "Back", Some("CmdOrCtrl+BracketLeft")),
     ("nav.forward", "Forward", Some("CmdOrCtrl+BracketRight")),
+    ("tab.next", "Next Tab", Some("Ctrl+Tab")),
+    ("tab.previous", "Previous Tab", Some("Ctrl+Shift+Tab")),
     ("palette.open", "Go to Note…", Some("CmdOrCtrl+P")),
     (
         "palette.commands",
@@ -118,7 +128,7 @@ pub const HELP: &[Item] = &[(
 /// Every custom item, for tests and for the frontend contract.
 pub fn all_items() -> impl Iterator<Item = &'static Item> {
     [
-        APP, QUIT, FILE, FIND, VIEW, ZOOM, THEME, GO, FORMAT, BLOCKS, HELP,
+        APP, QUIT, FILE, CLOSE, FIND, VIEW, ZOOM, THEME, GO, FORMAT, BLOCKS, HELP,
     ]
     .into_iter()
     .flatten()
@@ -160,10 +170,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .separator();
     let app_menu = add(app_menu, app, QUIT)?.build()?;
 
-    let file = add(SubmenuBuilder::new(app, "File"), app, FILE)?
-        .separator()
-        .close_window()
-        .build()?;
+    let file = add(SubmenuBuilder::new(app, "File"), app, FILE)?.separator();
+    let file = add(file, app, CLOSE)?.build()?;
 
     let edit = SubmenuBuilder::new(app, "Edit")
         .undo()

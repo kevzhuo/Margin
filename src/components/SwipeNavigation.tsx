@@ -81,7 +81,7 @@ export function SwipeNavigation() {
         // Only clearly horizontal movement starts a swipe.
         if (Math.abs(dx) < 2 || Math.abs(dx) <= Math.abs(dy) * 1.5) return;
         const target = e.target as Element | null;
-        if (target?.closest?.(".modal-backdrop, .context-menu, .settings-popover, .cm-tooltip, .sidebar")) return;
+        if (target?.closest?.(".modal-backdrop, .context-menu, .settings-popover, .cm-tooltip, .sidebar, .tabs")) return;
         if (scrollsHorizontally(e.target, dx)) return;
         tracking = true;
         for (const el of [backRef.current, forwardRef.current]) el?.classList.add("tracking");

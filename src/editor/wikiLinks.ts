@@ -176,7 +176,7 @@ export interface WikiLinkConfig {
   /** Whether a link's note part names a file; links that don't are drawn as missing. */
   exists?: (note: string) => boolean;
   /** Follow a link (its whole target, heading included). */
-  open?: (target: string) => void;
+  open?: (target: string, event: MouseEvent) => void;
 }
 
 export const wikiLinkConfig = Facet.define<WikiLinkConfig, WikiLinkConfig>({

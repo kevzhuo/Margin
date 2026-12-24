@@ -531,6 +531,100 @@ html.titlebar-overlay .app.sidebar-hidden .topbar {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Open tabs, in the breadcrumb's place. They shrink to fit, then scroll. */
+.tabs {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+.tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 190px;
+  min-width: 100px;
+  height: 30px;
+  border-radius: var(--radius-md);
+  color: var(--text-2);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.tab:hover {
+  background: var(--bg-hover);
+}
+.tab.active {
+  background: var(--bg-selected);
+  color: var(--text);
+  font-weight: 500;
+}
+.tab-open {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 10px;
+  border-radius: inherit;
+  white-space: nowrap;
+}
+/* Room for the close button, which lies over the end while it shows. */
+.tab:hover .tab-open,
+.tab.active .tab-open,
+.tab:focus-within .tab-open {
+  padding-right: 28px;
+}
+.tab-open svg {
+  color: var(--text-3);
+}
+.tab-title,
+.tab-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The folder takes what the name leaves. */
+.tab-folder {
+  flex: 1 1 0;
+  min-width: 20px;
+  text-align: left;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+.tab-close {
+  position: absolute;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-sm);
+  color: var(--text-3);
+  opacity: 0;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+.tab:hover .tab-close,
+.tab.active .tab-close,
+.tab:focus-within .tab-close {
+  opacity: 1;
+}
+.tab-close:hover {
+  background: var(--bg-active);
+  color: var(--text);
+}
+/* An outline outside a tab would be cut off by the strip. */
+.tab-open:focus-visible {
+  outline-offset: -2px;
+}
 .topbar-actions {
   margin-left: auto;
   display: flex;

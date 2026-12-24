@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { __setLastKeyForTest, hasMenuHandler, isEchoOfHandledKey, quitAfterSaving, runMenuCommand } from "./menuBridge";
 import { useStore } from "./store";
+import { NO_TABS, newTab } from "./tabs";
 
 const menuSource = readFileSync(resolve(process.cwd(), "src-tauri/src/menu.rs"), "utf8");
 // Every custom item is an ("id", "Label", ...) tuple; rustfmt may wrap it across lines.
@@ -29,6 +30,7 @@ describe("menu bridge", () => {
     const steps: string[] = [];
     vi.spyOn(useStore.getState(), "finishPending").mockImplementation(async () => {
       steps.push("finish");
+      return true;
     });
     await quitAfterSaving(async (command) => {
       steps.push(command);
@@ -50,6 +52,19 @@ describe("menu bridge", () => {
     expect(runMenuCommand("help.shortcuts")).toBe(true);
     expect(useStore.getState().paletteOpen).toBe(true);
     expect(useStore.getState().paletteSeed).toBe(">");
+  });
+
+  it("closes the tab in front, and only the window once one tab is left", () => {
+    const [first, second] = ["/v/A.md", "/v/B.md"].map(newTab);
+    const closeTab = vi.spyOn(useStore.getState(), "closeTab").mockResolvedValue();
+    useStore.setState({ tabs: [first, second], activeTab: second.id });
+    expect(runMenuCommand("tab.close")).toBe(true);
+    expect(closeTab).toHaveBeenCalledExactlyOnceWith(second.id);
+    // There's no window to close outside the desktop app.
+    useStore.setState({ tabs: [first], activeTab: first.id });
+    expect(runMenuCommand("tab.close")).toBe(false);
+    expect(closeTab).toHaveBeenCalledOnce();
+    useStore.setState(NO_TABS);
   });
 
   it("ignores the menu echo of a keystroke the page already handled", () => {

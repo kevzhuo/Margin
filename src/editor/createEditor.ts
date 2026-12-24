@@ -1,6 +1,6 @@
 import { EditorState, Prec, type Extension } from "@codemirror/state";
 import { EditorView, drawSelection, dropCursor, keymap, placeholder, rectangularSelection, type ViewUpdate } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage, markdownKeymap } from "@codemirror/lang-markdown";
 import { mathSyntax } from "./mathSyntax";
 import { wikiLinkConfig, wikiLinkSyntax, wikiTargetAt } from "./wikiLinks";
@@ -23,12 +23,13 @@ import { marginFit } from "./marginFit";
 import { scrollerClicks } from "./scrollerClicks";
 import { imageInput, type ImageSaver } from "./images";
 
+/** Links are followed on a mouse press; `event` is that press, for its modifier keys. */
 export interface EditorCallbacks {
   onDocChanged?: (doc: string, update: ViewUpdate) => void;
   onUpdate?: (update: ViewUpdate) => void;
-  onOpenLink?: (href: string) => void;
+  onOpenLink?: (href: string, event: MouseEvent) => void;
   /** Follow a wiki link: its target as written, `Note#Heading`. */
-  onOpenWikiLink?: (target: string) => void;
+  onOpenWikiLink?: (target: string, event: MouseEvent) => void;
   /** Whether a wiki link's note part names a file in the vault; read whenever links are drawn. */
   wikiLinkExists?: (note: string) => boolean;
   /** Mod-[ / Mod-]: history navigation. Return false to let the key through. */
@@ -93,6 +94,7 @@ function editorExtensions(opts: Omit<CreateEditorOptions, "parent" | "doc">): Ex
     EditorView.contentAttributes.of({ spellcheck: "true", autocapitalize: "sentences", "aria-label": "Note editor" }),
     EditorView.domEventHandlers({
       mousedown(event, view) {
+        if (event.button !== 0) return false;
         const href = linkHrefAt(event.target);
         const wiki = href ? null : wikiTargetAt(event.target);
         if (!href && wiki === null) return false;
@@ -109,8 +111,8 @@ function editorExtensions(opts: Omit<CreateEditorOptions, "parent" | "doc">): Ex
         });
         if (touching && view.hasFocus) return false;
         event.preventDefault();
-        if (href) opts.onOpenLink?.(href);
-        else opts.onOpenWikiLink?.(wiki!);
+        if (href) opts.onOpenLink?.(href, event);
+        else opts.onOpenWikiLink?.(wiki!, event);
         return true;
       },
     }),
@@ -122,8 +124,11 @@ function editorExtensions(opts: Omit<CreateEditorOptions, "parent" | "doc">): Ex
   ];
 }
 
-export function createEditorState(doc: string, opts: Omit<CreateEditorOptions, "parent" | "doc">): EditorState {
-  return EditorState.create({ doc, extensions: editorExtensions(opts) });
+/** `undo` brings back the undo history of an earlier state with the same text (see noteMemory.ts). */
+export function createEditorState(doc: string, opts: Omit<CreateEditorOptions, "parent" | "doc">, undo?: unknown): EditorState {
+  const extensions = editorExtensions(opts);
+  if (undo) extensions.push(historyField.init(() => undo));
+  return EditorState.create({ doc, extensions });
 }
 
 export function createEditor(opts: CreateEditorOptions): EditorView {

@@ -238,7 +238,7 @@ export class TableWidget extends WidgetType {
         // A wiki link in a cell opens its note, as it does in the text.
         const link = (e.target as Element).closest?.<HTMLElement>("[data-wikilink]");
         if (link && wiki.open) {
-          wiki.open(link.dataset.wikilink ?? "");
+          wiki.open(link.dataset.wikilink ?? "", e);
           return;
         }
         const start = view.posAtDOM(wrap);

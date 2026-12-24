@@ -93,8 +93,14 @@ It never edits your PDFs.
 - **Quick switcher and full-text search** (⌘P): jump to a note by name, or to
   any line in any note. Results show which section a match is in.
 - **Command palette** (⇧⌘P) for every action, with its shortcut.
+- **Tabs** for the notes and PDFs you're moving between. ⌘-click a note or a
+  link to open it in a new tab, or press ⌘T and pick one. Each tab has its own
+  back and forward history, a note comes back exactly as you left it (caret,
+  scroll and undo), and your tabs are there when you open Margin again. With
+  just one open, there's no tab bar.
 - **Outline** of the note's sections, back and forward history (or a
-  two-finger swipe), and links between notes that open in the app.
+  two-finger swipe), and links between notes, `[[wiki links]]` included, that
+  open in the app.
 
 <p align="center">
   <img src="docs/images/search.png" alt="Searching for “sunset”: three matches in a note, each with its section and the matching line">
@@ -110,8 +116,8 @@ It never edits your PDFs.
   link to it is updated, and so are the links inside a note you move to another
   folder. That includes the renames that follow a note's title as you edit it.
 - **Safe saving.** Notes save automatically as you type, never leave a
-  half-written file behind, and are saved before the app quits. Changes made by
-  other apps (or another computer, through sync) appear on their own.
+  half-written file behind, and are saved before the app quits. If one can't be
+  saved, Margin asks before leaving it. Changes made by other apps (or another computer, through sync) appear on their own.
 
 ### Reading and focus
 
@@ -163,6 +169,9 @@ On Windows and Linux, use Ctrl where these say ⌘.
 | ⌘F | Find and replace in this note |
 | ⌘N / ⇧⌘N | New note / new folder |
 | ⌘[ / ⌘] | Back / forward |
+| ⌘-click, ⌘T | Open in a new tab |
+| ⌃Tab / ⇧⌃Tab | Next / previous tab |
+| ⌘W | Close the tab, or the window when it's the last one |
 | ⌘B, ⌘I, ⌘E, ⌘K | Bold, italic, inline code, link |
 | ⌘1 – ⌘6, ⌘0 | Heading level, or plain text |
 | ⌘Return | Tick or untick a task |
@@ -206,8 +215,8 @@ How the live preview, saving and the rest work under the hood is described in
 
 ## Roadmap
 
-Margin is young but complete enough for daily notes. Next up: wiki links and
-backlinks, and export to PDF and HTML.
+Margin is young but complete enough for daily notes. Next up: backlinks,
+and export to PDF and HTML.
 
 ## License
 

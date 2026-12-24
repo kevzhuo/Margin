@@ -93,6 +93,8 @@ test("copy path shows a toast that dismisses itself", async ({ page }) => {
 
 test("context menus support the keyboard", async ({ page }) => {
   await page.locator(".tree-row", { hasText: "Inbox" }).click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Open in new tab" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("menuitem", { name: "Rename" })).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("menuitem", { name: "Copy path" })).toBeFocused();

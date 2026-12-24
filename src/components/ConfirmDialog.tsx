@@ -7,18 +7,17 @@ export function ConfirmDialog() {
   const request = useStore((s) => s.confirmRequest);
   const resolve = useStore((s) => s.resolveConfirm);
   const { mounted, closing } = usePresence(!!request, 140);
-  // Keep showing the last request while the exit animation plays.
+  // Keep showing the last request while the exit animation plays. Set while
+  // rendering, so the buttons are there by the time one of them takes focus.
   const [shown, setShown] = useState<ConfirmRequest | null>(request);
+  if (request && request !== shown) setShown(request);
   const confirmRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (request) setShown(request);
-  }, [request]);
+  const cancelRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!request) return;
     const restore = document.activeElement as HTMLElement | null;
-    requestAnimationFrame(() => confirmRef.current?.focus());
+    requestAnimationFrame(() => (request.focusCancel ? cancelRef : confirmRef).current?.focus());
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -53,7 +52,7 @@ export function ConfirmDialog() {
           </p>
         )}
         <div className="confirm-actions">
-          <button className="button" onClick={() => resolve(false)}>
+          <button ref={cancelRef} className="button" onClick={() => resolve(false)}>
             {shown.cancelLabel ?? "Cancel"}
           </button>
           <button ref={confirmRef} className={`button ${shown.danger ? "danger" : "primary"}`} onClick={() => resolve(true)}>

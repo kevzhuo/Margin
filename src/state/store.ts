@@ -11,6 +11,7 @@ import {
   isWithin,
   joinPath,
   relativePath,
+  remapPath,
   stripExtension,
   type FileNode,
   type ImageFile,
@@ -18,12 +19,26 @@ import {
   type WatchEvent,
 } from "../backend";
 import type { Heading } from "../editor/outline";
+import { moveNoteMemory } from "../editor/noteMemory";
 import type { TableMenuRequest } from "../editor/tableEdit";
 import { fileNameFromTitle, isPlaceholderName, replaceTitle, titleFromDoc } from "./title";
 import { ATTACHMENTS_DIR, MAX_ATTACHMENT_BYTES, attachmentName, imageMarkdown, isImageFile } from "./attachments";
 import { SORT_LABELS, touchFile, type SortBy } from "./treeSort";
 import { imageUsage, type ImageUse } from "./attachmentUsage";
 import { applyEdits, linkNeedles, relinkEdits } from "./relink";
+import {
+  NO_TABS,
+  activeTabOf,
+  forgetInTabs,
+  goToHistory,
+  neighbourTab,
+  newTab,
+  openInTabs,
+  remapTabs,
+  tabPath,
+  withoutTab,
+  type OpenTabs,
+} from "./tabs";
 
 const SORT_KEYS = Object.keys(SORT_LABELS) as SortBy[];
 
@@ -82,6 +97,8 @@ export interface ConfirmRequest {
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
+  /** Start on the cancel button, so a stray Return changes nothing. For questions nobody asked to be asked. */
+  focusCancel?: boolean;
 }
 
 const SETTINGS_KEY = "margin.settings.v1";
@@ -92,7 +109,6 @@ export const FONT_SIZE_MAX = 24;
 export const SIDEBAR_WIDTH_DEFAULT = 240;
 export const SIDEBAR_WIDTH_MIN = 180;
 export const SIDEBAR_WIDTH_MAX = 420;
-const HISTORY_MAX = 100;
 const RECENT_MAX = 30;
 const VIEW_STATES_MAX = 100;
 
@@ -100,6 +116,8 @@ interface Settings {
   theme: ThemePref;
   vaultRoot: string | null;
   lastNote: string | null;
+  /** The file each open tab shows, in order. */
+  openTabs: string[];
   sidebarOpen: boolean;
   outlineOpen: boolean;
   expandedDirs: Record<string, boolean>;
@@ -129,6 +147,7 @@ const defaultSettings: Settings = {
   theme: "system",
   vaultRoot: null,
   lastNote: null,
+  openTabs: [],
   sidebarOpen: true,
   outlineOpen: true,
   expandedDirs: {},
@@ -148,9 +167,11 @@ const defaultSettings: Settings = {
   viewStates: {},
 };
 
-/** Settings the store keeps under the same name. `lastNote` is the store's `activePath`, and `vaultRoot` starts empty until the vault opens. */
-type StoredSetting = Exclude<keyof Settings, "vaultRoot" | "lastNote">;
-const STORED_SETTINGS = (Object.keys(defaultSettings) as (keyof Settings)[]).filter((k): k is StoredSetting => k !== "vaultRoot" && k !== "lastNote");
+/** Settings about the open vault. The store starts without them, until the vault opens; `lastNote` is its `activePath` and `openTabs` its `tabs`. */
+const VAULT_SETTINGS = ["vaultRoot", "lastNote", "openTabs"] as const;
+/** Settings the store keeps under the same name. */
+type StoredSetting = Exclude<keyof Settings, (typeof VAULT_SETTINGS)[number]>;
+const STORED_SETTINGS = (Object.keys(defaultSettings) as (keyof Settings)[]).filter((k): k is StoredSetting => !(VAULT_SETTINGS as readonly string[]).includes(k));
 
 function loadSettings(): Settings {
   try {
@@ -183,23 +204,17 @@ function initialSettings(saved: Settings): Pick<Settings, StoredSetting> {
   };
 }
 
-/** Replace `from` (or anything under it) with the same path under `to`. */
-function remap(path: string, from: string, to: string): string {
-  if (path === from) return to;
-  if (isWithin(path, from)) return to + path.slice(from.length);
-  return path;
-}
-
 /** Every file and folder in a tree, depth first. */
 function allNodes(nodes: FileNode[]): FileNode[] {
   return nodes.flatMap((n) => [n, ...allNodes(n.children ?? [])]);
 }
 
-export interface AppState {
+export interface AppState extends OpenTabs {
   backend: VaultBackend | null;
   ready: boolean;
   vaultRoot: string | null;
   tree: FileNode[];
+  /** The file on screen: the one the tab in front shows, once it has loaded. */
   activePath: string | null;
   /** Content of the active note as last loaded from the backend. */
   content: string | null;
@@ -242,6 +257,8 @@ export interface AppState {
   paletteOpen: boolean;
   /** Text the palette starts with; ">" opens it in command mode. */
   paletteSeed: string;
+  /** What's picked in the palette opens in a new tab. */
+  paletteNewTab: boolean;
   paletteVersion: number;
   settingsOpen: boolean;
   attachmentsOpen: boolean;
@@ -256,8 +273,6 @@ export interface AppState {
   confirmRequest: ConfirmRequest | null;
   editor: EditorView | null;
   renaming: string | null;
-  history: string[];
-  historyIndex: number;
   recent: string[];
   recentVaults: string[];
   viewStates: Record<string, ViewState>;
@@ -273,19 +288,31 @@ export interface AppState {
   forgetVault(root: string): void;
   closeVault(): Promise<void>;
   refreshTree(): Promise<void>;
-  openNote(path: string, opts?: { history?: boolean; jump?: Omit<Jump, "path"> }): Promise<void>;
+  /** Open a file in the tab in front, or go to the tab already showing it. `newTab` gives it a tab of its own. */
+  openNote(path: string, opts?: { newTab?: boolean; jump?: Omit<Jump, "path"> }): Promise<void>;
+  /** Back and forward through the files the tab in front has shown. */
   goBack(): Promise<void>;
   goForward(): Promise<void>;
+  selectTab(id: number): Promise<void>;
+  /** Close a tab, saving its note first if it's the one in front. The last tab stays. */
+  closeTab(id: number): Promise<void>;
+  /** Go to the next or previous tab, round at the ends. */
+  cycleTab(delta: -1 | 1): Promise<void>;
   updateContent(doc: string): void;
-  flushSave(): Promise<void>;
-  /** Finish the open note's pending work: a rename after its title, then its save. Run before closing, quitting or leaving the note. */
-  finishPending(): Promise<void>;
+  /** Save the open note now. Resolves to false if it couldn't be saved, after saying so. */
+  flushSave(): Promise<boolean>;
+  /**
+   * Finish the open note's pending work: a rename after its title, then its
+   * save. Run before closing, quitting or leaving the note. Resolves to false
+   * if it couldn't be saved.
+   */
+  finishPending(): Promise<boolean>;
   /**
    * Create a note in `dir`, or by default in the open note's folder (the
    * vault's top level if none is open). With a name, the note is created under
    * that name; without one it is "Untitled" until you name it.
    */
-  createNote(dir?: string, name?: string): Promise<string | null>;
+  createNote(dir?: string, name?: string, opts?: { newTab?: boolean }): Promise<string | null>;
   createFolder(dir?: string): Promise<string | null>;
   /**
    * Copy images into the vault's attachments folder and return the Markdown
@@ -332,7 +359,7 @@ export interface AppState {
   closePeeks(): void;
   setFocusMode(on: boolean): void;
   setTypewriter(on: boolean): void;
-  openPalette(seed?: string): void;
+  openPalette(seed?: string, opts?: { newTab?: boolean }): void;
   closePalette(): void;
   setSettingsOpen(open: boolean): void;
   setAttachmentsOpen(open: boolean): void;
@@ -371,6 +398,13 @@ let initPromise: Promise<void> | null = null;
 let syncedTitle: string | null = null;
 let titleTimer: ReturnType<typeof setTimeout> | null = null;
 let confirmResolver: ((ok: boolean) => void) | null = null;
+/**
+ * The tabs as they will be once the file being opened has loaded. The next
+ * switch starts from these, so two quick presses of "next tab" move two along.
+ */
+let pendingTabs: OpenTabs | null = null;
+/** Counts requests to show a file. Only the latest may finish; an earlier one whose file loads late must not replace it. */
+let showRequest = 0;
 
 /**
  * Saves, renames, moves and deletes run one at a time, in order. Otherwise an
@@ -386,7 +420,7 @@ function serially<T>(op: () => Promise<T>): Promise<T> {
 
 export const SAVE_DELAY_MS = 500;
 /** Largest PDF that can be dropped in, in bytes. Bigger ones can still be copied into the folder in Finder. */
-export const MAX_PDF_BYTES = 500 * 1024 * 1024;
+const MAX_PDF_BYTES = 500 * 1024 * 1024;
 /** PDF zoom levels, as fractions of the fit-to-width size. */
 export const PDF_ZOOM_STEPS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 /** How many vaults the welcome screen remembers. */
@@ -402,7 +436,7 @@ export const useStore = create<AppState>((set, get) => {
   const persist = () => {
     const s = get();
     const stored = Object.fromEntries(STORED_SETTINGS.map((k) => [k, s[k]])) as Pick<Settings, StoredSetting>;
-    saveSettings({ ...stored, vaultRoot: s.vaultRoot, lastNote: s.activePath });
+    saveSettings({ ...stored, vaultRoot: s.vaultRoot, lastNote: s.activePath, openTabs: s.tabs.map(tabPath) });
   };
 
   const fail = (message: string, e: unknown) => {
@@ -434,20 +468,128 @@ export const useStore = create<AppState>((set, get) => {
     if (activePath && event.paths.includes(activePath)) void get().syncFromDisk();
   };
 
+  const openTabs = (): OpenTabs => {
+    const { tabs, activeTab } = get();
+    return { tabs, activeTab };
+  };
+  /** The tabs as last asked for, whether or not the file in front has loaded yet. */
+  const latestTabs = () => pendingTabs ?? openTabs();
+
+  /** Forget a file that's still loading: it's no longer wanted. */
+  const cancelShow = () => {
+    showRequest++;
+    pendingTabs = null;
+  };
+
+  /** Leave nothing open: drop the note's text and whatever was still waiting to happen to it. */
+  const clearNote = () => {
+    cancelShow();
+    latestDoc = savedDoc = syncedTitle = null;
+    if (saveTimer) clearTimeout(saveTimer);
+    if (titleTimer) clearTimeout(titleTimer);
+    saveTimer = titleTimer = null;
+    set({ activePath: null, content: null, dirty: false, saveState: "idle", headings: [], currentHeading: null, wordCount: 0, selectionWords: 0 });
+  };
+
+  /**
+   * Save the open note before something else takes its place. When it can't be
+   * saved, ask before its latest text is thrown away: "stay" means it has to
+   * stay open.
+   */
+  const leaveNote = async (): Promise<"saved" | "discard" | "stay"> => {
+    if (await get().finishPending()) return "saved";
+    const discard = await get().askConfirm({
+      title: `Leave “${noteTitle(get().activePath)}” without saving?`,
+      message: "Margin couldn't save your latest changes to it. If you leave it now, they'll be lost.",
+      confirmLabel: "Leave without saving",
+      cancelLabel: "Stay",
+      danger: true,
+      focusCancel: true,
+    });
+    return discard ? "discard" : "stay";
+  };
+
+  /**
+   * Show the file in front in `next`, loading it unless it's already on
+   * screen. The tabs change only once the file is ready, in the same step as
+   * the text, so the two never disagree. Does nothing if another file is asked
+   * for in the meantime, the open note can't be left, or the file can't be read.
+   */
+  const show = async (next: OpenTabs, jump?: Omit<Jump, "path">): Promise<void> => {
+    const { backend, activePath } = get();
+    const target = activeTabOf(next);
+    if (!backend || !target) return;
+    cancelShow();
+    if (tabPath(target) === activePath) {
+      set((s) => ({ ...next, ...(jump ? { jump: { ...jump, path: activePath }, jumpVersion: s.jumpVersion + 1 } : {}) }));
+      persist();
+      return;
+    }
+    const request = showRequest;
+    pendingTabs = next;
+    const left = await leaveNote();
+    if (request !== showRequest) return;
+    if (left === "stay") return cancelShow();
+    // Saving the note can have renamed it, and moves can happen at any time, so
+    // paths are read from the pending tabs, which follow them.
+    const pendingPath = () => tabPath(activeTabOf(pendingTabs!)!);
+    let content: string | null;
+    try {
+      // A PDF has no text to edit or save: the viewer loads the file itself.
+      content = isPdf(pendingPath()) ? null : await backend.readNote(pendingPath());
+    } catch (e) {
+      if (request !== showRequest) return;
+      const path = pendingPath();
+      cancelShow();
+      fail(`Could not open ${noteTitle(path)}`, e);
+      // A tab whose file can't be opened closes, so it never blocks the way to the others.
+      set((s) => ({ tabs: s.tabs.filter((t) => t.id === s.activeTab || tabPath(t) !== path) }));
+      persist();
+      return;
+    }
+    if (request !== showRequest) return;
+    // More was typed while the file was being read: save that too, and start over.
+    if (left === "saved" && latestDoc !== savedDoc) return show(pendingTabs, jump);
+
+    const path = pendingPath();
+    const shown = pendingTabs;
+    pendingTabs = null;
+    latestDoc = savedDoc = content;
+    syncedTitle = content === null ? null : titleFromDoc(content);
+    set((s) => ({
+      ...shown,
+      activePath: path,
+      content,
+      contentVersion: s.contentVersion + 1,
+      dirty: false,
+      saveState: "idle",
+      jump: jump ? { ...jump, path } : null,
+      renaming: s.renaming === path ? path : null,
+      selectionWords: 0,
+      // The editor fills these in for a note; a PDF has none.
+      ...(content === null ? { headings: [], currentHeading: null, wordCount: 0 } : {}),
+      recent: [path, ...s.recent.filter((p) => p !== path)].slice(0, RECENT_MAX),
+    }));
+    persist();
+  };
+
   /** A file or folder moved: rewrite every remembered path that pointed into it. */
   const remapPaths = (from: string, to: string) => {
+    const remap = (path: string) => remapPath(path, from, to);
+    if (pendingTabs) pendingTabs = remapTabs(pendingTabs, from, to);
+    moveNoteMemory(from, to);
     set((s) => {
       const viewStates: Record<string, ViewState> = {};
-      for (const [p, v] of Object.entries(s.viewStates)) viewStates[remap(p, from, to)] = v;
+      for (const [p, v] of Object.entries(s.viewStates)) viewStates[remap(p)] = v;
       const expandedDirs: Record<string, boolean> = {};
-      for (const [p, v] of Object.entries(s.expandedDirs)) expandedDirs[remap(p, from, to)] = v;
+      for (const [p, v] of Object.entries(s.expandedDirs)) expandedDirs[remap(p)] = v;
       return {
-        activePath: s.activePath ? remap(s.activePath, from, to) : null,
-        history: s.history.map((p) => remap(p, from, to)),
-        recent: s.recent.map((p) => remap(p, from, to)),
+        ...remapTabs(s, from, to),
+        activePath: s.activePath ? remap(s.activePath) : null,
+        recent: s.recent.map(remap),
         viewStates,
         expandedDirs,
-        jump: s.jump ? { ...s.jump, path: remap(s.jump.path, from, to) } : null,
+        jump: s.jump ? { ...s.jump, path: remap(s.jump.path) } : null,
       };
     });
     persist();
@@ -475,7 +617,7 @@ export const useStore = create<AppState>((set, get) => {
       return;
     }
     // Everything at `to` was at `from` before: a move never replaces a file.
-    const before = (path: string) => remap(path, to, from);
+    const before = (path: string) => remapPath(path, to, from);
     const existedBefore = new Set(nodes.map((n) => before(n.path)));
     const existed = (path: string) => existedBefore.has(path);
     const move = { from, to };
@@ -518,60 +660,18 @@ export const useStore = create<AppState>((set, get) => {
 
   /** A file or folder was deleted: forget it everywhere. */
   const forgetPaths = (path: string) => {
-    set((s) => {
-      const keep = (p: string) => !isWithin(p, path);
-      const history: string[] = [];
-      let historyIndex = s.historyIndex;
-      s.history.forEach((p, i) => {
-        if (keep(p)) history.push(p);
-        else if (i <= s.historyIndex) historyIndex--;
-      });
-      // Collapse neighbours that became duplicates.
-      const deduped: string[] = [];
-      history.forEach((p, i) => {
-        if (deduped[deduped.length - 1] === p) {
-          if (i <= historyIndex) historyIndex--;
-        } else deduped.push(p);
-      });
-      const viewStates = Object.fromEntries(Object.entries(s.viewStates).filter(([p]) => keep(p)));
-      return {
-        history: deduped,
-        historyIndex: clamp(historyIndex, deduped.length ? 0 : -1, deduped.length - 1),
-        recent: s.recent.filter(keep),
-        viewStates,
-      };
-    });
-    persist();
-  };
-
-  const loadNote = async (path: string) => {
-    const backend = get().backend;
-    if (!backend) return false;
-    await get().finishPending();
-    try {
-      // A PDF has no text to edit or save: the viewer loads the file itself.
-      const content = isPdf(path) ? null : await backend.readNote(path);
-      latestDoc = content;
-      savedDoc = content;
-      syncedTitle = content === null ? null : titleFromDoc(content);
-      set((s) => ({
-        activePath: path,
-        content,
-        contentVersion: s.contentVersion + 1,
-        dirty: false,
-        saveState: "idle",
-        renaming: s.renaming === path ? path : null,
-        selectionWords: 0,
-        // The editor fills these in for a note; a PDF has none.
-        ...(content === null ? { headings: [], currentHeading: null, wordCount: 0 } : {}),
-        recent: [path, ...s.recent.filter((p) => p !== path)].slice(0, RECENT_MAX),
-      }));
-      persist();
-      return true;
-    } catch (e) {
-      fail(`Could not open ${stripExtension(basename(path))}`, e);
-      return false;
+    const keep = (p: string) => !isWithin(p, path);
+    if (pendingTabs) {
+      const loading = activeTabOf(pendingTabs);
+      if (loading && keep(tabPath(loading))) pendingTabs = forgetInTabs(pendingTabs, path);
+      else cancelShow();
     }
+    set((s) => ({
+      ...forgetInTabs(s, path),
+      recent: s.recent.filter(keep),
+      viewStates: Object.fromEntries(Object.entries(s.viewStates).filter(([p]) => keep(p))),
+    }));
+    persist();
   };
 
   /** After a file rename, retitle the note if its heading matched the old name. */
@@ -600,17 +700,14 @@ export const useStore = create<AppState>((set, get) => {
     }
   };
 
+  /** Go to the nearest file in the tab's history, that way, that still exists. */
   const navigateHistory = async (delta: -1 | 1) => {
-    const { history, historyIndex } = get();
-    let i = historyIndex + delta;
-    while (i >= 0 && i < history.length) {
-      const path = history[i];
-      if (flattenFiles(get().tree).some((f) => f.path === path)) {
-        set({ historyIndex: i });
-        if (path !== get().activePath) await loadNote(path);
-        return;
-      }
-      i += delta;
+    const open = latestTabs();
+    const tab = activeTabOf(open);
+    if (!tab) return;
+    const files = new Set(flattenFiles(get().tree).map((f) => f.path));
+    for (let i = tab.index + delta; i >= 0 && i < tab.history.length; i += delta) {
+      if (files.has(tab.history[i])) return show(goToHistory(open, i));
     }
   };
 
@@ -619,6 +716,7 @@ export const useStore = create<AppState>((set, get) => {
     ready: false,
     vaultRoot: null,
     tree: [],
+    ...NO_TABS,
     activePath: null,
     content: null,
     contentVersion: 0,
@@ -637,6 +735,7 @@ export const useStore = create<AppState>((set, get) => {
     outlinePeek: false,
     paletteOpen: false,
     paletteSeed: "",
+    paletteNewTab: false,
     paletteVersion: 0,
     settingsOpen: false,
     attachmentsOpen: false,
@@ -648,8 +747,6 @@ export const useStore = create<AppState>((set, get) => {
     confirmRequest: null,
     editor: null,
     renaming: null,
-    history: [],
-    historyIndex: -1,
     jump: null,
     jumpVersion: 0,
 
@@ -667,20 +764,20 @@ export const useStore = create<AppState>((set, get) => {
             fail("Could not open the last vault", e);
           }
         }
-        const { tree, activePath } = get();
-        const files = flattenFiles(tree);
+        const files = flattenFiles(get().tree);
         // Drop remembered paths that no longer exist.
         const exists = new Set(files.map((f) => f.path));
         set((s) => ({
           recent: s.recent.filter((p) => exists.has(p)),
           viewStates: Object.fromEntries(Object.entries(s.viewStates).filter(([p]) => exists.has(p))),
         }));
-        const preferred = settings.lastNote ?? (backend.kind === "memory" ? files.find((f) => /Editor design notes/.test(f.name))?.path : null);
-        if (!activePath && preferred && exists.has(preferred)) {
-          await get().openNote(preferred);
-        } else if (!activePath && files.length) {
-          await get().openNote((files.find((f) => isMarkdown(f.name)) ?? files[0]).path);
-        }
+        // Open the tabs from last time, or else a first note.
+        const { lastNote } = settings;
+        const reopen = [...new Set(lastNote ? [...settings.openTabs, lastNote] : settings.openTabs)].filter((p) => exists.has(p));
+        const demo = backend.kind === "memory" ? files.find((f) => /Editor design notes/.test(f.name)) : undefined;
+        const first = demo ?? files.find((f) => isMarkdown(f.name)) ?? files[0];
+        const tabs = (reopen.length || !first ? reopen : [first.path]).map(newTab);
+        await show({ tabs, activeTab: (tabs.find((t) => tabPath(t) === lastNote) ?? tabs[0])?.id ?? null });
         set({ ready: true });
       })();
       return initPromise;
@@ -690,8 +787,7 @@ export const useStore = create<AppState>((set, get) => {
       const backend = get().backend ?? (await getBackend());
       let chosen = root ?? null;
       if (!chosen) chosen = await backend.pickVault();
-      if (!chosen) return;
-      await get().finishPending();
+      if (!chosen || (await leaveNote()) === "stay") return;
       unwatch?.();
       unwatch = null;
       const tree = await backend.listTree(chosen);
@@ -699,17 +795,12 @@ export const useStore = create<AppState>((set, get) => {
       const expandedDirs = { ...get().expandedDirs };
       for (const n of tree) if (n.kind === "dir" && expandedDirs[n.path] === undefined) expandedDirs[n.path] = true;
       const switching = get().vaultRoot !== null && get().vaultRoot !== chosen;
+      clearNote();
       set({
+        ...NO_TABS,
         vaultRoot: chosen,
         tree,
         expandedDirs,
-        activePath: null,
-        content: null,
-        dirty: false,
-        headings: [],
-        wordCount: 0,
-        history: [],
-        historyIndex: -1,
         recentVaults: [chosen, ...get().recentVaults.filter((p) => p !== chosen)].slice(0, RECENT_VAULTS_MAX),
         ...(switching ? { recent: [], viewStates: {} } : {}),
       });
@@ -737,7 +828,7 @@ export const useStore = create<AppState>((set, get) => {
         const root = await backend.createVault();
         if (!root) return;
         await get().openVault(root);
-        await get().createNote();
+        if (get().vaultRoot === root) await get().createNote();
       } catch (e) {
         fail("Could not create the vault", e);
       }
@@ -749,11 +840,11 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     async closeVault() {
-      await get().finishPending();
-      latestDoc = savedDoc = null;
+      if ((await leaveNote()) === "stay") return;
       unwatch?.();
       unwatch = null;
-      set({ vaultRoot: null, tree: [], activePath: null, content: null, dirty: false, headings: [], wordCount: 0, history: [], historyIndex: -1 });
+      clearNote();
+      set({ ...NO_TABS, vaultRoot: null, tree: [] });
       persist();
     },
 
@@ -768,27 +859,8 @@ export const useStore = create<AppState>((set, get) => {
       }
     },
 
-    async openNote(path, opts = {}) {
-      const { backend, activePath } = get();
-      if (!backend) return;
-      const jump = opts.jump ? { ...opts.jump, path } : null;
-      if (path === activePath) {
-        if (jump) set((s) => ({ jump, jumpVersion: s.jumpVersion + 1 }));
-        return;
-      }
-      if (jump) set({ jump });
-      const ok = await loadNote(path);
-      if (!ok) {
-        if (jump) set({ jump: null });
-        return;
-      }
-      if (opts.history !== false) {
-        set((s) => {
-          if (s.history[s.historyIndex] === path) return {};
-          const history = [...s.history.slice(0, s.historyIndex + 1), path].slice(-HISTORY_MAX);
-          return { history, historyIndex: history.length - 1 };
-        });
-      }
+    openNote(path, opts = {}) {
+      return show(openInTabs(latestTabs(), path, opts.newTab), opts.jump);
     },
 
     goBack() {
@@ -799,7 +871,22 @@ export const useStore = create<AppState>((set, get) => {
       return navigateHistory(1);
     },
 
+    selectTab(id) {
+      return show({ ...latestTabs(), activeTab: id });
+    },
+
+    async closeTab(id) {
+      const open = latestTabs();
+      if (open.tabs.length > 1) await show(withoutTab(open, id));
+    },
+
+    async cycleTab(delta) {
+      const next = neighbourTab(latestTabs(), delta);
+      if (next) await get().selectTab(next.id);
+    },
+
     updateContent(doc) {
+      if (get().activePath === null) return;
       latestDoc = doc;
       const dirty = doc !== savedDoc;
       if (dirty !== get().dirty) set({ dirty });
@@ -823,7 +910,7 @@ export const useStore = create<AppState>((set, get) => {
       // Which note and what text are read when the save's turn comes, after any rename before it.
       return serially(async () => {
         const { backend, activePath } = get();
-        if (!backend || !activePath || latestDoc === null || latestDoc === savedDoc) return;
+        if (!backend || !activePath || latestDoc === null || latestDoc === savedDoc) return true;
         const doc = latestDoc;
         set({ saveState: "saving" });
         try {
@@ -836,19 +923,25 @@ export const useStore = create<AppState>((set, get) => {
             content: doc,
             tree: s.sortBy === "modified" ? touchFile(s.tree, activePath, Date.now()) : s.tree,
           }));
+          return true;
         } catch (e) {
           set({ saveState: "error" });
-          fail(`Could not save ${stripExtension(basename(activePath))}`, e);
+          fail(`Could not save ${noteTitle(activePath)}`, e);
+          return false;
         }
       });
     },
 
     async finishPending() {
-      if (titleTimer) await get().syncTitle();
-      await get().flushSave();
+      // More can be typed while a save is under way, so go on until nothing is left.
+      do {
+        if (titleTimer) await get().syncTitle();
+        if (!(await get().flushSave())) return false;
+      } while (latestDoc !== savedDoc);
+      return true;
     },
 
-    async createNote(dir, name) {
+    async createNote(dir, name, { newTab: inNewTab } = {}) {
       const { backend, vaultRoot, activePath } = get();
       if (!backend || !vaultRoot) return null;
       const openDir = activePath ? dirname(activePath) : null;
@@ -862,9 +955,9 @@ export const useStore = create<AppState>((set, get) => {
         if (target !== vaultRoot) set((s) => ({ expandedDirs: { ...s.expandedDirs, [target]: true } }));
         if (!clean && get().titleSync) {
           // Open with the placeholder title selected: typing names the note.
-          await get().openNote(path, { jump: { line: 1, query: stripExtension(basename(path)), flash: false } });
+          await get().openNote(path, { newTab: inNewTab, jump: { line: 1, query: noteTitle(path), flash: false } });
         } else {
-          await get().openNote(path);
+          await get().openNote(path, { newTab: inNewTab });
           if (!clean) set({ renaming: path });
         }
         return path;
@@ -1002,35 +1095,34 @@ export const useStore = create<AppState>((set, get) => {
     async deletePath(path) {
       const { backend, activePath } = get();
       if (!backend) return;
-      // The open note, when it is what's deleted or inside it.
-      const closing = activePath && isWithin(activePath, path) ? activePath : null;
+      /** The open note is what's deleted, or inside it. */
+      const closing = activePath !== null && isWithin(activePath, path);
+      /** Whether the user has left the gap alone, rather than opening something else while the delete ran. */
+      const nothingOpened = () => get().activePath === null && pendingTabs === null;
       if (closing) {
         // Save it first, so a delete that fails can reopen it as it was.
         await get().flushSave();
         // Then close it, so nothing saves it back while it's being deleted.
-        latestDoc = null;
-        savedDoc = null;
-        if (saveTimer) clearTimeout(saveTimer);
-        saveTimer = null;
-        set({ activePath: null, content: null, dirty: false, headings: [], wordCount: 0, selectionWords: 0 });
+        clearNote();
       }
       try {
         await serially(() => backend.deletePath(path));
       } catch (e) {
         failDelete(path, e);
-        if (closing) await loadNote(closing);
+        if (closing && nothingOpened()) await show(openTabs());
         return;
       }
       forgetPaths(path);
       await get().refreshTree();
       const name = stripExtension(basename(path));
       get().pushToast(backend.kind === "tauri" ? `Moved “${name}” to the trash` : `Deleted “${name}”`);
-      if (closing) {
-        // Land on the most recent note that still exists.
-        const exists = new Set(flattenFiles(get().tree).map((f) => f.path));
-        const next = get().recent.find((p) => exists.has(p));
-        if (next) await get().openNote(next);
-      }
+      if (!closing || !nothingOpened()) return;
+      // Its tab has closed, or gone back to the note before; failing that, land on the most recent one that still exists.
+      const exists = new Set(flattenFiles(get().tree).map((f) => f.path));
+      const front = activeTabOf(get());
+      const next = front && exists.has(tabPath(front)) ? tabPath(front) : get().recent.find((p) => exists.has(p));
+      if (next) return show(openInTabs(openTabs(), next));
+      set(NO_TABS);
       persist();
     },
 
@@ -1222,8 +1314,8 @@ export const useStore = create<AppState>((set, get) => {
       persist();
     },
 
-    openPalette(seed = "") {
-      set((s) => ({ paletteOpen: true, paletteSeed: seed, paletteVersion: s.paletteVersion + 1, settingsOpen: false }));
+    openPalette(seed = "", { newTab: inNewTab = false } = {}) {
+      set((s) => ({ paletteOpen: true, paletteSeed: seed, paletteNewTab: inNewTab, paletteVersion: s.paletteVersion + 1, settingsOpen: false }));
     },
 
     closePalette() {
@@ -1391,12 +1483,14 @@ export function crumbsFor(vaultRoot: string | null, path: string | null): string
   return rel.split(/[\\/]/).filter(Boolean).map((p, i, arr) => (i === arr.length - 1 ? stripExtension(p) : p));
 }
 
-export function canGoBack(s: Pick<AppState, "historyIndex">): boolean {
-  return s.historyIndex > 0;
+export function canGoBack(s: OpenTabs): boolean {
+  const tab = activeTabOf(s);
+  return !!tab && tab.index > 0;
 }
 
-export function canGoForward(s: Pick<AppState, "history" | "historyIndex">): boolean {
-  return s.historyIndex >= 0 && s.historyIndex < s.history.length - 1;
+export function canGoForward(s: OpenTabs): boolean {
+  const tab = activeTabOf(s);
+  return !!tab && tab.index < tab.history.length - 1;
 }
 
 /** Is the sidebar on screen, docked or as an overlay? */

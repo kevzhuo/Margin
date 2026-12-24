@@ -155,7 +155,7 @@ function useShortcuts() {
       for (const command of appCommands()) {
         if (!command.global || !command.keys || !matchesShortcut(e, command.keys)) continue;
         // Plain keys like F2 belong to text fields while one is focused.
-        if (typingInField && !command.keys.startsWith("Mod")) return;
+        if (typingInField && !/^(Mod|Ctrl)\+/.test(command.keys)) return;
         if (command.enabled && !command.enabled()) return;
         e.preventDefault();
         void command.run();
@@ -272,7 +272,11 @@ export default function App() {
     let disposed = false;
     if (isTauri()) {
       void import("@tauri-apps/api/window")
-        .then(({ getCurrentWindow }) => getCurrentWindow().onCloseRequested(() => useStore.getState().finishPending()))
+        .then(({ getCurrentWindow }) =>
+          getCurrentWindow().onCloseRequested(async () => {
+            await useStore.getState().finishPending();
+          }),
+        )
         .then((stop) => (disposed ? stop() : (stopClose = stop)))
         .catch(() => {});
     }

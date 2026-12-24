@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { findMatch, flattenFiles, isWithin, stripExtension, type SearchHit } from "../backend";
 import { useStore } from "../state/store";
-import { formatShortcut, paletteCommands, type AppCommand } from "../state/appCommands";
+import { formatShortcut, modPressed, paletteCommands, type AppCommand } from "../state/appCommands";
 import { usePresence } from "./usePresence";
 import { Command, FileText, Plus, Search, TextLines } from "./icons";
 import { markdownToText } from "../editor/inlineMarkdown";
@@ -57,6 +57,7 @@ export function Palette() {
   const open = useStore((s) => s.paletteOpen);
   const seed = useStore((s) => s.paletteSeed);
   const version = useStore((s) => s.paletteVersion);
+  const newTab = useStore((s) => s.paletteNewTab);
   const close = useStore((s) => s.closePalette);
   const tree = useStore((s) => s.tree);
   const recent = useStore((s) => s.recent);
@@ -180,22 +181,24 @@ export function Palette() {
       });
   };
 
-  const choose = (i: number) => {
+  /** Run or open a result. Notes open in a new tab when the palette was opened for that, or with Mod held. */
+  const choose = (i: number, event: { metaKey: boolean; ctrlKey: boolean }) => {
     const item = items[i];
     if (!item) return;
     const s = useStore.getState();
+    const inNewTab = newTab || modPressed(event);
     switch (item.kind) {
       case "note":
         dismiss(false);
-        void s.openNote(item.path);
+        void s.openNote(item.path, { newTab: inNewTab });
         break;
       case "hit":
         dismiss(false);
-        void s.openNote(item.hit.path, { jump: { line: item.hit.line, query: q } });
+        void s.openNote(item.hit.path, { newTab: inNewTab, jump: { line: item.hit.line, query: q } });
         break;
       case "create":
         dismiss(false);
-        void s.createNote(undefined, item.name);
+        void s.createNote(undefined, item.name, { newTab: inNewTab });
         break;
       case "command":
         dismiss(true);
@@ -215,7 +218,7 @@ export function Palette() {
           <input
             ref={inputRef}
             className="palette-input"
-            placeholder={commandMode ? "Run a command…" : "Search notes, or type > for commands"}
+            placeholder={commandMode ? "Run a command…" : newTab ? "Open a note in a new tab" : "Search notes, or type > for commands"}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -227,7 +230,7 @@ export function Palette() {
                 setIndex((i) => Math.max(i - 1, 0));
               } else if (e.key === "Enter") {
                 e.preventDefault();
-                choose(index);
+                choose(index, e);
               } else if (e.key === "Escape") {
                 e.preventDefault();
                 dismiss();
@@ -265,7 +268,7 @@ export function Palette() {
                     aria-selected={i === index}
                     className={`palette-item kind-${item.kind}${i === index ? " on" : ""}`}
                     onMouseMove={() => i !== index && setIndex(i)}
-                    onClick={() => choose(i)}
+                    onClick={(e) => choose(i, e)}
                   >
                     {item.kind === "note" && (
                       <>
@@ -314,6 +317,11 @@ export function Palette() {
           <span>
             <kbd>↵</kbd> to open
           </span>
+          {!commandMode && !newTab && (
+            <span>
+              <kbd>{formatShortcut("Mod+↵")}</kbd> in a new tab
+            </span>
+          )}
           {!commandMode && (
             <span>
               <kbd>&gt;</kbd> for commands

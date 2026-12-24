@@ -88,9 +88,12 @@ links after a move, finding unused images) passes `includeAttachments`.
 show, and everything that changes the app goes through its actions. It holds:
 
 - **the vault:** its root, the file tree, which folders are expanded;
+- **the tabs:** each one's back/forward history, and which is in front
+  (`tabs.ts`);
 - **the open file:** its path and content, whether it has unsaved changes,
-  back/forward history, recent notes, and the caret and scroll position
-  remembered for each one;
+  recent notes, and the caret and scroll position remembered for each one. It
+  is always the file of the tab in front, the only one that is loaded, so at
+  most one note ever has unsaved changes;
 - **settings:** theme, font, sizes, the writing switches, and sort order. They
   live in one list (`Settings` and its defaults), are saved to
   `localStorage` on every change, and are checked when loaded;
@@ -113,6 +116,7 @@ The other modules are small and mostly pure, which keeps them easy to test:
 | --- | --- |
 | `appCommands.ts` | Every command (title, shortcut, when it's available, what it runs). The command palette, the keyboard shortcuts and the menu bar all read this one list. |
 | `menuBridge.ts` | Runs a menu bar item's command, and ignores the echo when a shortcut reaches the app both as a key press and as a menu event. |
+| `tabs.ts` | The tabs as plain data: opening, closing, going back and forward, and following files that move or go away. |
 | `title.ts` | A note's title (its first `#` heading) and the file name made from it. |
 | `relink.ts` | The link edits that keep a note's links working after a file or folder moves. |
 | `treeSort.ts` | Sorting the sidebar by name, last edited or date created. |
@@ -124,10 +128,16 @@ The other modules are small and mostly pure, which keeps them easy to test:
 `createEditor.ts` builds one CodeMirror editor out of focused extensions, each
 in its own file: live preview, the slash menu, the selection toolbar, find and
 replace, smart typography, table editing, images, maths, typewriter scrolling,
-reading mode and so on. `components/EditorPane.tsx` owns the editor. Opening a
-note gives it a fresh editor state (so undo history belongs to one note), and
-the options it reads from the store are read when needed rather than captured,
-so changing a setting never rebuilds the editor.
+reading mode and so on. `components/EditorPane.tsx` owns the editor. The
+options it reads from the store are read when needed rather than captured, so
+changing a setting never rebuilds the editor.
+
+There is one editor, whatever the number of tabs. Opening a note gives it a
+fresh editor state, so undo history belongs to one note. `noteMemory.ts` keeps
+the undo history and exact scroll position of the last 30 notes left, and a
+note gets them back when it returns, unless its text has changed since: undo
+steps only fit the text they were made in. They last until the app closes; the
+caret and an approximate scroll position are also saved with the settings.
 
 ### Live preview
 
@@ -201,11 +211,25 @@ first. If the first heading changed, the file is renamed to match once you
 pause, and the sidebar, history and recent notes follow the new path; those
 same moments finish a rename that was still waiting for the pause.
 
+### Switching files
+
+Everything that opens a file (the sidebar, links, tabs, back and forward) ends
+in the store's `show`, which takes the tabs as they should become:
+
+1. The open note is saved. If that fails, Margin asks before leaving it, and
+   staying keeps the text in the editor.
+2. The new file is read. Text typed in the meantime is saved too.
+3. The tabs and the text change in one step, so they never disagree.
+
+Each request cancels the one before, so a file that is slow to load can't
+replace the one asked for last. The next request starts from the tabs the last
+one asked for, even while it loads: pressing ⌃Tab twice moves two tabs along.
+
 ### Renames and moves
 
 Renaming or moving anything (in the sidebar, with F2, or by retitling a note)
 takes one turn in the file-operation queue. In that turn the file is renamed,
-every remembered path (history, recent notes, caret positions) is remapped, and
+every remembered path (tabs, recent notes, caret positions) is remapped, and
 then notes are checked for links that the move broke:
 
 - links into what moved, from any note;
@@ -219,10 +243,10 @@ are never touched, and rewrites only their path, keeping the `#heading`, title
 and link text. Each link then leads where it did before, and one that was
 already broken stays broken. Notes that aren't open are rewritten on disk; the
 open note is changed in the editor, outside its undo history, so unsaved edits
-and the caret stay put and undo can't break the links again. Wiki links,
-absolute paths and HTML `<img>` tags are left as they are, as are renames made
-by other apps, which Margin only sees as a file going away and another
-appearing.
+and the caret stay put and undo can't break the links again. A wiki link names
+a note rather than a path, so it changes only when that name does. Absolute
+paths and HTML `<img>` tags are left as they are, as are renames made by other
+apps, which Margin only sees as a file going away and another appearing.
 
 ### Changes from other apps
 

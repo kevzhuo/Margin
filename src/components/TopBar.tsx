@@ -1,6 +1,7 @@
 import { isPdf } from "../backend";
 import { canGoBack, canGoForward, crumbsFor, outlineVisible, sidebarVisible, useStore } from "../state/store";
 import { formatShortcut } from "../state/appCommands";
+import { TabStrip } from "./TabStrip";
 import { ArrowsHorizontal, ArrowsInward, BookOpen, ChevronLeft, ChevronRightLg, FileText, PanelLeft, PanelRight } from "./icons";
 
 export function TopBar() {
@@ -18,6 +19,7 @@ export function TopBar() {
   const toggleOutline = useStore((s) => s.toggleOutline);
   const goBack = useStore((s) => s.goBack);
   const goForward = useStore((s) => s.goForward);
+  const hasTabs = useStore((s) => s.tabs.length > 1);
   const crumbs = crumbsFor(vaultRoot, activePath);
   const note = !!activePath && !isPdf(activePath);
 
@@ -43,23 +45,27 @@ export function TopBar() {
           <ChevronRightLg />
         </button>
       </div>
-      <nav className="crumbs" aria-label="Breadcrumb" data-tauri-drag-region="" key={activePath ?? ""}>
-        {crumbs.map((c, i) =>
-          i < crumbs.length - 1 ? (
-            <span key={i} className="crumb">
-              <span className="crumb-text">{c}</span>
-              <span className="crumb-sep" aria-hidden="true">
-                /
+      {hasTabs ? (
+        <TabStrip />
+      ) : (
+        <nav className="crumbs" aria-label="Breadcrumb" data-tauri-drag-region="" key={activePath ?? ""}>
+          {crumbs.map((c, i) =>
+            i < crumbs.length - 1 ? (
+              <span key={i} className="crumb">
+                <span className="crumb-text">{c}</span>
+                <span className="crumb-sep" aria-hidden="true">
+                  /
+                </span>
               </span>
-            </span>
-          ) : (
-            <span key={i} className="crumb current">
-              <FileText size={15} />
-              <span className="crumb-text">{c}</span>
-            </span>
-          ),
-        )}
-      </nav>
+            ) : (
+              <span key={i} className="crumb current">
+                <FileText size={15} />
+                <span className="crumb-text">{c}</span>
+              </span>
+            ),
+          )}
+        </nav>
+      )}
       <div className="topbar-actions">
         {/* Reading mode and page width are for notes; a PDF has its own zoom. */}
         {note && (

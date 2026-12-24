@@ -1,5 +1,5 @@
 import { openSearchPanel } from "@codemirror/search";
-import { basename, dirname, isPdf, platform, stripExtension } from "../backend";
+import { basename, dirname, isPdf, isTauri, platform, stripExtension } from "../backend";
 import { useStore, type FontFamily, type LineWidth, type ThemePref } from "./store";
 import { SORT_LABELS, type SortBy } from "./treeSort";
 
@@ -8,7 +8,7 @@ export interface AppCommand {
   title: string;
   /** Extra words the palette matches on. */
   keywords?: string;
-  /** Shortcut in "Mod+Shift+P" form; Mod is Cmd on macOS and Ctrl elsewhere. */
+  /** Shortcut in "Mod+Shift+P" form; Mod is Cmd on macOS and Ctrl elsewhere, and Ctrl is Ctrl everywhere. */
   keys?: string;
   /** Handled by the window-level shortcut listener. */
   global?: boolean;
@@ -18,6 +18,7 @@ export interface AppCommand {
 
 const isMac = () => platform() === "macos";
 
+/** Keys matched by where they are: what they type changes with Shift or the layout. */
 const CODE_FOR: Record<string, string> = {
   "\\": "Backslash",
   "=": "Equal",
@@ -28,20 +29,24 @@ const CODE_FOR: Record<string, string> = {
   "/": "Slash",
   ".": "Period",
   "0": "Digit0",
+  Tab: "Tab", // on Linux, the webview gives Shift+Tab no name of its own
 };
+
+/** Whether a click or key press has Mod held, which opens things in a new tab. */
+export function modPressed(e: Pick<MouseEvent, "metaKey" | "ctrlKey">): boolean {
+  return isMac() ? e.metaKey : e.ctrlKey;
+}
 
 /** Does a keyboard event match a "Mod+Shift+P" style shortcut? */
 export function matchesShortcut(e: KeyboardEvent, spec: string): boolean {
   const parts = spec.split("+");
   const key = parts.pop()!;
-  const want = new Set(parts.map((p) => p.toLowerCase()));
+  const want = new Set(parts);
   const mac = isMac();
-  const mod = mac ? e.metaKey : e.ctrlKey;
-  if (want.has("mod") !== mod) return false;
-  if (want.has("shift") !== e.shiftKey) return false;
-  if (want.has("alt") !== e.altKey) return false;
-  if (!want.has("mod") && (e.metaKey || e.ctrlKey)) return false;
-  if (mac && want.has("ctrl") !== e.ctrlKey) return false;
+  if (e.metaKey !== (mac && want.has("Mod"))) return false;
+  if (e.ctrlKey !== (want.has("Ctrl") || (!mac && want.has("Mod")))) return false;
+  if (e.shiftKey !== want.has("Shift")) return false;
+  if (e.altKey !== want.has("Alt")) return false;
   const code = CODE_FOR[key];
   if (code) return e.code === code || e.key === key;
   if (/^F\d+$/.test(key)) return e.key === key;
@@ -73,6 +78,12 @@ export async function confirmAndDelete(path: string, kind: "file" | "dir") {
   if (ok) await useStore.getState().deletePath(path);
 }
 
+/** Close the desktop window. The open note is saved first (see App.tsx). */
+export function closeWindow() {
+  if (!isTauri()) return;
+  void import("@tauri-apps/api/window").then(({ getCurrentWindow }) => getCurrentWindow().close()).catch(() => {});
+}
+
 /** Start renaming the active note in the sidebar. */
 function renameActive() {
   const s = useStore.getState();
@@ -97,6 +108,7 @@ export function appCommands(): AppCommand[] {
   const hasNote = () => !!useStore.getState().activePath;
   const pdfOpen = () => isPdf(useStore.getState().activePath ?? "");
   const hasVault = () => !!useStore.getState().vaultRoot;
+  const hasTabs = () => useStore.getState().tabs.length > 1;
   const theme = (t: ThemePref, label: string): AppCommand => ({
     id: `theme.${t}`,
     title: `Theme: ${label}`,
@@ -126,6 +138,22 @@ export function appCommands(): AppCommand[] {
 
   const commands: AppCommand[] = [
     { id: "note.new", title: "New note", keys: "Mod+N", global: true, enabled: hasVault, run: () => void useStore.getState().createNote() },
+    { id: "tab.new", title: "New tab", keywords: "open note", keys: "Mod+T", global: true, enabled: hasVault, run: () => useStore.getState().openPalette("", { newTab: true }) },
+    {
+      // With nothing else open, the shortcut closes the window, as in a browser.
+      id: "tab.close",
+      title: hasTabs() ? "Close tab" : "Close window",
+      keys: "Mod+W",
+      global: true,
+      enabled: () => hasTabs() || isTauri(),
+      run: () => {
+        const { activeTab, closeTab } = useStore.getState();
+        if (hasTabs() && activeTab !== null) void closeTab(activeTab);
+        else closeWindow();
+      },
+    },
+    { id: "tab.next", title: "Next tab", keywords: "switch note", keys: "Ctrl+Tab", global: true, enabled: hasTabs, run: () => void useStore.getState().cycleTab(1) },
+    { id: "tab.previous", title: "Previous tab", keywords: "switch note", keys: "Ctrl+Shift+Tab", global: true, enabled: hasTabs, run: () => void useStore.getState().cycleTab(-1) },
     { id: "folder.new", title: "New folder", keys: "Mod+Shift+N", global: true, enabled: hasVault, run: () => void useStore.getState().createFolder() },
     { id: "palette.open", title: "Go to note…", keywords: "quick open switcher search find", keys: "Mod+P", global: true, run: () => useStore.getState().openPalette("") },
     { id: "palette.openAlt", title: "Go to note…", keys: "Mod+O", global: true, run: () => useStore.getState().openPalette("") },
