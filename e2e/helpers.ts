@@ -27,7 +27,7 @@ export { expect };
  */
 export const onMac = process.platform === "darwin";
 
-export const DESIGN_NOTE = "Editor design notes";
+const DESIGN_NOTE = "Editor design notes";
 
 /** Load the app with a fresh demo vault (localStorage cleared). */
 export async function openApp(page: Page) {

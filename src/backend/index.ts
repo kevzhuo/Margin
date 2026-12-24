@@ -2,7 +2,6 @@ import { MemoryBackend } from "./memory";
 import type { VaultBackend } from "./types";
 
 export * from "./types";
-export { MemoryBackend, DEMO_ROOT } from "./memory";
 
 declare global {
   interface Window {

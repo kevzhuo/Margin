@@ -11,7 +11,7 @@ type Filter = "all" | "unused";
 /** Notes listed under an image before the rest collapse into "and N more". */
 const USES_SHOWN = 3;
 
-export function formatBytes(bytes: number): string {
+function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB"];
   let value = bytes / 1024;
