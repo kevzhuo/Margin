@@ -80,6 +80,15 @@ export function withoutTab(open: OpenTabs, id: number): OpenTabs {
   return { tabs, activeTab: open.activeTab === id ? (next?.id ?? null) : open.activeTab };
 }
 
+/** Move a tab to place `to` in the order, or to the nearest end when there's no such place. */
+export function moveTab(open: OpenTabs, id: number, to: number): OpenTabs {
+  const tab = open.tabs.find((t) => t.id === id);
+  if (!tab) return open;
+  const tabs = open.tabs.filter((t) => t !== tab);
+  tabs.splice(Math.max(0, to), 0, tab);
+  return { ...open, tabs };
+}
+
 /** The tab `delta` places along from the one in front, going round at the ends. */
 export function neighbourTab({ tabs, activeTab }: OpenTabs, delta: -1 | 1): Tab | undefined {
   const at = tabs.findIndex((t) => t.id === activeTab);

@@ -673,6 +673,31 @@ describe("tabs", () => {
     expect(paths()).toEqual([DESIGN, INBOX]);
   });
 
+  it("changes the order without touching the open note, and keeps it after a restart", async () => {
+    const store = await withTabs(ROADMAP, INBOX);
+    const s = () => store.getState();
+    s().updateContent("# Inbox\n\nedited");
+    const { contentVersion } = s();
+    s().moveTab(idOf(INBOX), 0);
+    expect(paths()).toEqual([INBOX, DESIGN, ROADMAP]);
+    expect(s()).toMatchObject({ activePath: INBOX, contentVersion, dirty: true });
+    // Next and previous follow the new order.
+    await s().cycleTab(1);
+    expect(s().activePath).toBe(DESIGN);
+    await reload();
+    expect(paths()).toEqual([INBOX, DESIGN, ROADMAP]);
+  });
+
+  it("keeps a new order made while another tab's file is loading", async () => {
+    const store = await withTabs(ROADMAP, INBOX);
+    const s = () => store.getState();
+    const opening = s().selectTab(idOf(DESIGN));
+    s().moveTab(idOf(DESIGN), 2);
+    await opening;
+    expect(s().activePath).toBe(DESIGN);
+    expect(paths()).toEqual([ROADMAP, INBOX, DESIGN]);
+  });
+
   it("comes back after a restart, without files that have gone", async () => {
     const store = await withTabs(ROADMAP, INBOX, JOURNAL);
     await store.getState().selectTab(idOf(INBOX));

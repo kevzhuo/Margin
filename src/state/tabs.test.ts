@@ -6,6 +6,7 @@ import {
   foldersToShow,
   forgetInTabs,
   goToHistory,
+  moveTab,
   neighbourTab,
   openInTabs,
   remapTabs,
@@ -88,6 +89,26 @@ describe("closing and cycling", () => {
     expect(tabPath(neighbourTab(open, 1)!)).toBe(A);
     expect(tabPath(neighbourTab(open, -1)!)).toBe(B);
     expect(tabPath(neighbourTab(select(open, A), -1)!)).toBe(C);
+  });
+});
+
+describe("changing the order", () => {
+  it("moves a tab either way, leaving the one in front there", () => {
+    const open = tabsFor(A, B, C);
+    const [a, , c] = open.tabs;
+    expect(paths(moveTab(open, a.id, 1))).toEqual([B, A, C]);
+    expect(paths(moveTab(open, a.id, 2))).toEqual([B, C, A]);
+    expect(paths(moveTab(open, c.id, 0))).toEqual([C, A, B]);
+    expect(front(moveTab(open, a.id, 2))).toBe(C);
+    expect(paths(open)).toEqual([A, B, C]);
+  });
+
+  it("stops at the ends, and ignores a tab that has closed", () => {
+    const open = tabsFor(A, B, C);
+    const [a, b] = open.tabs;
+    expect(paths(moveTab(open, b.id, -1))).toEqual([B, A, C]);
+    expect(paths(moveTab(open, a.id, 9))).toEqual([B, C, A]);
+    expect(moveTab(open, -1, 0)).toBe(open);
   });
 });
 

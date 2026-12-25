@@ -31,6 +31,7 @@ import {
   activeTabOf,
   forgetInTabs,
   goToHistory,
+  moveTab,
   neighbourTab,
   newTab,
   openInTabs,
@@ -298,6 +299,8 @@ export interface AppState extends OpenTabs {
   closeTab(id: number): Promise<void>;
   /** Go to the next or previous tab, round at the ends. */
   cycleTab(delta: -1 | 1): Promise<void>;
+  /** Move a tab to place `to` in the order. The tab in front stays in front. */
+  moveTab(id: number, to: number): void;
   updateContent(doc: string): void;
   /** Save the open note now. Resolves to false if it couldn't be saved, after saying so. */
   flushSave(): Promise<boolean>;
@@ -883,6 +886,12 @@ export const useStore = create<AppState>((set, get) => {
     async cycleTab(delta) {
       const next = neighbourTab(latestTabs(), delta);
       if (next) await get().selectTab(next.id);
+    },
+
+    moveTab(id, to) {
+      if (pendingTabs) pendingTabs = moveTab(pendingTabs, id, to);
+      set((s) => moveTab(s, id, to));
+      persist();
     },
 
     updateContent(doc) {

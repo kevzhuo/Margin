@@ -94,10 +94,10 @@ It never edits your PDFs.
   any line in any note. Results show which section a match is in.
 - **Command palette** (⇧⌘P) for every action, with its shortcut.
 - **Tabs** for the notes and PDFs you're moving between. ⌘-click a note or a
-  link to open it in a new tab, or press ⌘T and pick one. Each tab has its own
-  back and forward history, a note comes back exactly as you left it (caret,
-  scroll and undo), and your tabs are there when you open Margin again. With
-  just one open, there's no tab bar.
+  link to open it in a new tab, or press ⌘T and pick one. Drag tabs to put them
+  in the order you like. Each has its own back and forward history, a note comes
+  back exactly as you left it (caret, scroll and undo), and your tabs are there
+  when you open Margin again. With just one open, there's no tab bar.
 - **Outline** of the note's sections, back and forward history (or a
   two-finger swipe), and links between notes, `[[wiki links]]` included, that
   open in the app.

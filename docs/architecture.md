@@ -116,7 +116,7 @@ The other modules are small and mostly pure, which keeps them easy to test:
 | --- | --- |
 | `appCommands.ts` | Every command (title, shortcut, when it's available, what it runs). The command palette, the keyboard shortcuts and the menu bar all read this one list. |
 | `menuBridge.ts` | Runs a menu bar item's command, and ignores the echo when a shortcut reaches the app both as a key press and as a menu event. |
-| `tabs.ts` | The tabs as plain data: opening, closing, going back and forward, and following files that move or go away. |
+| `tabs.ts` | The tabs as plain data: opening, closing, reordering, going back and forward, and following files that move or go away. |
 | `title.ts` | A note's title (its first `#` heading) and the file name made from it. |
 | `relink.ts` | The link edits that keep a note's links working after a file or folder moves. |
 | `treeSort.ts` | Sorting the sidebar by name, last edited or date created. |
@@ -180,6 +180,10 @@ editor for a note, `PdfView` for a PDF, or the welcome screen when no vault is
 open. On top of these sit the command palette, settings, the Attachments
 window, the table menu, confirmation dialogs and toasts. `App.tsx` also wires
 up the theme, global shortcuts, dropped files and the macOS menu.
+
+`TabStrip.tsx` shows the tabs in the top bar, and `useTabDrag.ts` lets you drag
+them into another order. Until the tab is dropped, that is only drawn: the
+order in the store changes once, on release.
 
 `PdfView` renders PDFs with [pdf.js](https://mozilla.github.io/pdf.js/). It is
 loaded only the first time a PDF is opened, draws each page on a canvas only

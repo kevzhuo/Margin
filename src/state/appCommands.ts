@@ -136,6 +136,24 @@ export function appCommands(): AppCommand[] {
     run: () => useStore.getState().setSortBy(by),
   });
 
+  /** Move the tab in front one place along. */
+  const reorder = (delta: -1 | 1, title: string): AppCommand => {
+    const place = () => {
+      const { tabs, activeTab } = useStore.getState();
+      return tabs.findIndex((t) => t.id === activeTab) + delta;
+    };
+    return {
+      id: delta < 0 ? "tab.moveLeft" : "tab.moveRight",
+      title,
+      keywords: "reorder order rearrange",
+      enabled: () => hasTabs() && place() >= 0 && place() < useStore.getState().tabs.length,
+      run: () => {
+        const { activeTab, moveTab } = useStore.getState();
+        if (activeTab !== null) moveTab(activeTab, place());
+      },
+    };
+  };
+
   const commands: AppCommand[] = [
     { id: "note.new", title: "New note", keys: "Mod+N", global: true, enabled: hasVault, run: () => void useStore.getState().createNote() },
     { id: "tab.new", title: "New tab", keywords: "open note", keys: "Mod+T", global: true, enabled: hasVault, run: () => useStore.getState().openPalette("", { newTab: true }) },
@@ -154,6 +172,8 @@ export function appCommands(): AppCommand[] {
     },
     { id: "tab.next", title: "Next tab", keywords: "switch note", keys: "Ctrl+Tab", global: true, enabled: hasTabs, run: () => void useStore.getState().cycleTab(1) },
     { id: "tab.previous", title: "Previous tab", keywords: "switch note", keys: "Ctrl+Shift+Tab", global: true, enabled: hasTabs, run: () => void useStore.getState().cycleTab(-1) },
+    reorder(-1, "Move tab left"),
+    reorder(1, "Move tab right"),
     { id: "folder.new", title: "New folder", keys: "Mod+Shift+N", global: true, enabled: hasVault, run: () => void useStore.getState().createFolder() },
     { id: "palette.open", title: "Go to note…", keywords: "quick open switcher search find", keys: "Mod+P", global: true, run: () => useStore.getState().openPalette("") },
     { id: "palette.openAlt", title: "Go to note…", keys: "Mod+O", global: true, run: () => useStore.getState().openPalette("") },

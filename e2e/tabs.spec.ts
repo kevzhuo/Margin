@@ -229,3 +229,140 @@ test("a note that can't be saved isn't left without asking", async ({ page }) =>
   await expect(tab(page, "Roadmap")).toHaveClass(/active/);
   expect(await docText(page)).toContain("Not to be lost");
 });
+
+test.describe("dragging a tab", () => {
+  /** Press the middle of a tab and move it `by` pixels, still holding it. */
+  async function dragTab(page: Page, name: string, by: number) {
+    const box = (await tab(page, name).boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + by, y, { steps: 8 });
+  }
+  /** The distance from one tab to the next. */
+  const step = async (page: Page) => {
+    const [first, second] = await Promise.all([0, 1].map((i) => page.locator(".tab").nth(i).boundingBox()));
+    return second!.x - first!.x;
+  };
+
+  test("changes the order, leaves the open note as it is, and lasts through a reload", async ({ page }) => {
+    await openInNewTab(page, "Roadmap");
+    await openInNewTab(page, "Inbox");
+    const width = await step(page);
+
+    // One in the background, to the end. The others make room before it's dropped.
+    await dragTab(page, "Editor design notes", 2 * width);
+    await expect(tab(page, "Editor design notes")).toHaveClass(/dragged/);
+    const start = (await page.locator(".tabs").boundingBox())!.x;
+    await expect.poll(async () => Math.round((await tab(page, "Roadmap").boundingBox())!.x - start)).toBe(0);
+    expect(await titles(page)).toEqual(["Editor design notes", "Roadmap", "Inbox"]);
+    await page.mouse.up();
+    expect(await titles(page)).toEqual(["Roadmap", "Inbox", "Editor design notes"]);
+    await expect(page.locator(".dragged, .dragging")).toHaveCount(0);
+    await expect(tab(page, "Inbox")).toHaveClass(/active/);
+    await expect(page.locator(".cm-content")).toBeFocused();
+
+    // The one in front, back by one, from less than a full tab away.
+    await dragTab(page, "Inbox", -0.6 * width);
+    await page.mouse.up();
+    expect(await titles(page)).toEqual(["Inbox", "Roadmap", "Editor design notes"]);
+    expect(await activePath(page)).toMatch(/Inbox\.md$/);
+
+    // A click right after a drag is a click again, with the mouse or the keyboard.
+    await tab(page, "Roadmap").click();
+    await expect(tab(page, "Roadmap")).toHaveClass(/active/);
+    await dragTab(page, "Roadmap", width);
+    await page.mouse.up();
+    await tab(page, "Inbox").locator(".tab-open").focus();
+    await page.keyboard.press("Enter");
+    await expect(tab(page, "Inbox")).toHaveClass(/active/);
+
+    await page.reload();
+    await page.waitForSelector('.app[data-ready="true"]');
+    expect(await titles(page)).toEqual(["Inbox", "Editor design notes", "Roadmap"]);
+  });
+
+  test("does nothing for a short move, a press on Close, or after Escape", async ({ page }) => {
+    await openInNewTab(page, "Roadmap");
+    await openInNewTab(page, "Inbox");
+    const order = await titles(page);
+    const width = await step(page);
+
+    await dragTab(page, "Roadmap", 0.3 * width);
+    await page.mouse.up();
+    expect(await titles(page)).toEqual(order);
+    await expect(tab(page, "Inbox")).toHaveClass(/active/);
+
+    await dragTab(page, "Roadmap", -width);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".dragged")).toHaveCount(0);
+    await page.mouse.move(400, 300);
+    await page.mouse.up();
+    expect(await titles(page)).toEqual(order);
+    await expect(tab(page, "Inbox")).toHaveClass(/active/);
+
+    const close = (await page.getByRole("button", { name: "Close Inbox" }).boundingBox())!;
+    await page.mouse.move(close.x + 9, close.y + 9);
+    await page.mouse.down();
+    await page.mouse.move(close.x - width, close.y + 9, { steps: 5 });
+    await expect(page.locator(".dragged")).toHaveCount(0);
+    await page.mouse.up();
+    expect(await titles(page)).toEqual(order);
+
+    // A press that moves a little is still a click.
+    await dragTab(page, "Roadmap", 2);
+    await page.mouse.up();
+    await expect(tab(page, "Roadmap")).toHaveClass(/active/);
+  });
+
+  test("scrolls to places out of view, and stays there", async ({ page }) => {
+    await page.setViewportSize({ width: 760, height: 600 });
+    for (const name of ["Roadmap", "Inbox", "2026-11-03", "2026-11-04", "Reading list"]) await openInNewTab(page, name);
+    const strip = page.locator(".tabs");
+    expect(await strip.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+
+    // From behind the tab in front to the start, which leaves the one in front out of view.
+    await tab(page, "2026-11-04").click();
+    await expect(tab(page, "2026-11-04")).toHaveClass(/active/);
+    await dragTab(page, "Reading list", -600);
+    await expect.poll(() => strip.evaluate((el) => el.scrollLeft)).toBe(0);
+    await page.mouse.up();
+    expect(await titles(page)).toEqual(["Reading list", "Editor design notes", "Roadmap", "Inbox", "2026-11-03", "2026-11-04"]);
+    expect(await strip.evaluate((el) => el.scrollLeft)).toBe(0);
+    await expect(tab(page, "2026-11-04")).toHaveClass(/active/);
+  });
+
+  test("closing it by shortcut mid-drag is safe", async ({ page }) => {
+    await openInNewTab(page, "Roadmap");
+    await openInNewTab(page, "Inbox");
+    await dragTab(page, "Inbox", -100);
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(page.locator(".tab")).toHaveCount(2);
+    // The others go back to their places before the pointer moves again.
+    await expect(page.locator(".dragging")).toHaveCount(0);
+    await page.mouse.move(600, 25);
+    await page.mouse.up();
+    expect(await titles(page)).toEqual(["Editor design notes", "Roadmap"]);
+  });
+});
+
+test("the command palette moves the tab in front", async ({ page }) => {
+  await openInNewTab(page, "Roadmap");
+  const run = async (command: string) => {
+    await page.keyboard.press("ControlOrMeta+Shift+p");
+    await page.keyboard.type(command);
+    await expect(page.locator(".palette-item.on .palette-title")).toHaveText(command);
+    await page.keyboard.press("Enter");
+  };
+  await run("Move tab left");
+  expect(await titles(page)).toEqual(["Roadmap", "Editor design notes"]);
+  await run("Move tab right");
+  expect(await titles(page)).toEqual(["Editor design notes", "Roadmap"]);
+  await expect(tab(page, "Roadmap")).toHaveClass(/active/);
+
+  // There's nowhere further right to go.
+  await page.keyboard.press("ControlOrMeta+Shift+p");
+  await page.keyboard.type("Move tab");
+  await expect(page.locator(".palette-title", { hasText: "Move tab left" })).toBeVisible();
+  await expect(page.locator(".palette-title", { hasText: "Move tab right" })).toHaveCount(0);
+});
