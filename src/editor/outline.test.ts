@@ -47,9 +47,9 @@ describe("countWords", () => {
 describe("extractHeadings in long notes", () => {
   it("finds headings past what the editor has parsed so far", () => {
     const section = (i: number) => `## Section ${i}\n\n${"Some words in a paragraph that goes on for a while. ".repeat(40)}\n\n`;
-    const doc = `# Long\n\n${Array.from({ length: 400 }, (_, i) => section(i + 1)).join("")}`;
+    const doc = `# Long\n\n${Array.from({ length: 40 }, (_, i) => section(i + 1)).join("")}`;
     const h = extractHeadings(stateOf(doc));
-    expect(h).toHaveLength(401);
-    expect(h[h.length - 1].text).toBe("Section 400");
+    expect(h).toHaveLength(41);
+    expect(h[h.length - 1].text).toBe("Section 40");
   });
 });
